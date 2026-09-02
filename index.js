@@ -5,8 +5,9 @@
 
 require('dotenv').config();
 const cron = require('node-cron');
+const fs = require('fs');
+const path = require('path');
 
-const { cleanupOldRows, insertRow, getRecentRows } = require('./src/db');
 const { buildStockUniverse } = require('./src/watchlist');
 const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
 const { processStock } = require('./src/stock');
@@ -29,7 +30,7 @@ function fmtDate(d = new Date()) {
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // ──────────────────────────────────────────────
-// Core pipeline
+// Error Handling Dispatch
 // ──────────────────────────────────────────────
 async function sendErrorEmail(error, phase) {
   const isDryRun = process.argv.includes('--dry-run');
@@ -38,62 +39,15 @@ async function sendErrorEmail(error, phase) {
     return;
   }
 
-  const reportDate = new Date().toLocaleDateString('en-IN', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-    timeZone: process.env.TIMEZONE || 'Asia/Kolkata',
-  });
-
+  const reportDate = fmtDate();
   const errorHtml = `<!DOCTYPE html>
 <html>
-<head>
-  <meta charset="UTF-8">
-  <style>
-    body { font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; background: #0f172a; margin: 0; padding: 20px; color: #f1f5f9; }
-    .container { max-width: 680px; background: #1e293b; margin: 0 auto; padding: 32px; border-radius: 12px; border-top: 6px solid #ef4444; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
-    .header { text-align: center; border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { color: #f87171; font-size: 20px; margin: 0; letter-spacing: 0.5px; text-transform: uppercase; }
-    .meta { font-size: 13px; color: #94a3b8; margin-top: 6px; }
-    .alert-box { background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 8px; padding: 16px; margin-bottom: 24px; }
-    .phase-badge { display: inline-block; background: #3b82f6; color: white; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: bold; text-transform: uppercase; }
-    .error-title { font-weight: bold; color: #f87171; font-size: 15px; margin-top: 10px; }
-    .error-msg { font-family: monospace; background: #0f172a; padding: 12px; border-radius: 6px; font-size: 13px; color: #f1f5f9; overflow-x: auto; white-space: pre-wrap; margin-top: 8px; border: 1px solid #334155; }
-    .suggestions { margin-top: 24px; font-size: 14px; line-height: 1.6; color: #cbd5e1; }
-    .suggestions ul { padding-left: 20px; }
-    .footer { margin-top: 32px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #334155; padding-top: 16px; }
-    .stack-trace { font-family: monospace; background: #0f172a; padding: 12px; border-radius: 6px; font-size: 11px; color: #94a3b8; overflow-x: auto; white-space: pre-wrap; margin-top: 16px; max-height: 250px; border: 1px solid #334155; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <h1>⚠️ Pipeline Execution Failure</h1>
-      <div class="meta">Daily Stock Intelligence Bot · ${reportDate}</div>
-    </div>
-    
-    <div class="alert-box">
-      <div><span class="phase-badge">Crashed Phase</span> <strong>${phase}</strong></div>
-      <div class="error-title">Exception Message:</div>
-      <div class="error-msg">${error.message || error}</div>
-    </div>
-
-    <div class="suggestions">
-      <strong>Actionable Recovery Suggestions:</strong>
-      <ul>
-        <li><strong>MongoDB Check:</strong> Verify MongoDB Atlas is reachable and <code>MONGODB_URI</code> in <code>.env</code> is correct.</li>
-        <li><strong>Config Check:</strong> Ensure all required keys exist in MongoDB <code>app_config</code> collection (LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, etc.).</li>
-        <li><strong>API Health:</strong> Ensure LLM API is available and keys are active.</li>
-        <li><strong>Database Lock:</strong> Ensure SQLite file at <code>${process.env.DB_PATH || './data/stock_reports.db'}</code> is not locked by another process.</li>
-      </ul>
-    </div>
-
-    <div style="margin-top: 20px;">
-      <strong>Detailed Error Stack Trace:</strong>
-      <div class="stack-trace">${error.stack || 'No stack trace available.'}</div>
-    </div>
-
-    <div class="footer">
-      This is an automated system diagnostic alert. Please check your execution logs.
-    </div>
+<head><meta charset="UTF-8"><title>Pipeline Failure</title></head>
+<body style="font-family:sans-serif;background:#0f172a;color:#f1f5f9;padding:20px;">
+  <div style="max-width:640px;margin:0 auto;background:#1e293b;padding:24px;border-radius:12px;border-top:6px solid #ef4444;">
+    <h1 style="color:#f87171;margin-top:0;">⚠️ Pipeline Execution Failure</h1>
+    <p style="color:#94a3b8;">${reportDate} · Phase: <strong>${phase}</strong></p>
+    <div style="background:#0f172a;padding:12px;border-radius:6px;font-family:monospace;color:#fca5a5;white-space:pre-wrap;">${error.message || error}</div>
   </div>
 </body>
 </html>`;
@@ -106,6 +60,9 @@ async function sendErrorEmail(error, phase) {
   }
 }
 
+// ──────────────────────────────────────────────
+// Core Pipeline
+// ──────────────────────────────────────────────
 async function run() {
   let currentPhase = 'Initialization';
   try {
@@ -114,20 +71,16 @@ async function run() {
     console.log('═'.repeat(60));
 
     // ── 0. Load runtime config from MongoDB ──────────────────
-    currentPhase = 'Loading Config from MongoDB';
-    console.log('\n[Phase 0] Loading runtime config from MongoDB…');
+    currentPhase = 'Loading Config';
+    console.log('\n[Phase 0] Loading runtime config…');
     await loadConfig();
 
-    // ── 1. Cleanup old rows (>3 days) ─────────────────────────
-    currentPhase = 'Cleanup old database rows';
-    cleanupOldRows(3);
-
-    // ── 2. Read MongoDB → build stock universe ────────────────
+    // ── 1. Read MongoDB → build stock universe ────────────────
     currentPhase = 'Building Stock Universe';
-    console.log('\n[Phase 1] Building stock universe from MongoDB…');
+    console.log('\n[Phase 1] Building stock universe…');
     const stockUniverse = await buildStockUniverse();
 
-    // ── 3. Macro context (parallel) ───────────────────────────
+    // ── 2. Macro context (parallel) ───────────────────────────
     currentPhase = 'Fetching Macro Context';
     console.log('\n[Phase 2] Fetching macro context…');
     const [macroMarketsResult, macroNewsResult] = await Promise.all([
@@ -138,106 +91,51 @@ async function run() {
     const { macro_news_text } = macroNewsResult;
     console.log('  → macro_status:', macroMarketsResult.macro_status);
 
-    // ── 4. Per-stock loop ──────────────────────────────────────
+    // ── 3. Per-stock loop (Fault-Tolerant & Deduplicated) ───────
     currentPhase = 'Processing Stocks';
-    console.log('\n[Phase 3] Processing stocks…');
+    console.log('\n[Phase 3] Processing stock universe (Stage 1-4)…');
+    const processedStocks = [];
+    const globalSeenArticles = new Set();
+
     if (stockUniverse.length > 0) {
       for (let i = 0; i < stockUniverse.length; i++) {
         const stockConfig = stockUniverse[i];
         try {
-          const row = await processStock(stockConfig);
-          // Insert into SQLite (Insert Row node)
-          insertRow({
-            run_date: row.run_date,
-            stock: row.stock,
-            article_count: row.article_count,
-            top_headline: row.top_headline,
-            news_text: row.news_text,
-            avg_sentiment: row.avg_sentiment,
-            current_price: row.current_price,
-            pct_change_1d: row.pct_change_1d,
-            pct_change_5d: row.pct_change_5d,
-            distance_52w_high_pct: row.distance_52w_high_pct,
-            sources: row.sources,
-            price_status: row.price_status,
-            roe: row.roe,
-            debt_to_equity: row.debt_to_equity,
-            total_debt: row.total_debt,
-            pe_ratio: row.pe_ratio,
-            profit_margins: row.profit_margins,
-            earnings_growth: row.earnings_growth,
-            interest_coverage: row.interest_coverage,
-            revenue_growth: row.revenue_growth,
-            eps_growth: row.eps_growth,
-            operating_cashflow: row.operating_cashflow,
-            net_income: row.net_income,
-            free_cashflow: row.free_cashflow,
-            ocf_vs_net_income: row.ocf_vs_net_income,
-            forward_pe: row.forward_pe,
-            institutions_pct: row.institutions_pct,
-            promoter_holding_pct: row.promoter_holding_pct,
-            promoter_pledge_pct: row.promoter_pledge_pct,
-            next_earnings_date: row.next_earnings_date,
-            fundamentals_fetch_status: row.fundamentals_fetch_status,
-          });
-          console.log(`  ✓ ${row.stock} — ${row.article_count} articles | ₹${row.current_price} (${row.price_status}) | Fundamentals: ${row.fundamentals_fetch_status} | FCF: ${row.free_cashflow} | Promoter: ${row.promoter_holding_pct} | Pledge: ${row.promoter_pledge_pct}`);
+          const stockModel = await processStock(stockConfig, globalSeenArticles);
+          processedStocks.push(stockModel);
         } catch (err) {
-          console.error(`  ✗ ${stockConfig.stock} failed:`, err.message);
-          try {
-            insertRow({
-              run_date: new Date().toISOString().split('T')[0],
-              stock: stockConfig.stock,
-              article_count: 0,
-              top_headline: 'Fetch Failed: Data could not be retrieved',
-              news_text: `Failed to retrieve news or price data for ${stockConfig.stock} today. Error: ${err.message}`,
-              avg_sentiment: 0,
-              current_price: 0,
-              pct_change_1d: 0,
-              pct_change_5d: 0,
-              distance_52w_high_pct: 0,
-              sources: 'none',
-              price_status: 'fetch_failed',
-              roe: 'N/A', debt_to_equity: 'N/A', total_debt: 'N/A',
-              pe_ratio: 'N/A', profit_margins: 'N/A', earnings_growth: 'N/A',
-              interest_coverage: 'N/A', revenue_growth: 'N/A', eps_growth: 'N/A',
-              operating_cashflow: 'N/A', net_income: 'N/A', free_cashflow: 'N/A',
-              ocf_vs_net_income: 'N/A', forward_pe: 'N/A', institutions_pct: 'N/A',
-              promoter_holding_pct: 'N/A', promoter_pledge_pct: 'N/A',
-              next_earnings_date: 'N/A', fundamentals_fetch_status: 'failed',
-            });
-
-            console.log(`  ✓ Registered failed stock ${stockConfig.stock} with fallback row.`);
-          } catch (dbErr) {
-            console.error(`  ✗ Failed to insert fallback row for ${stockConfig.stock}:`, dbErr.message);
-          }
+          console.error(`  ✗ Error processing ${stockConfig.stock}:`, err.message);
+          processedStocks.push({
+            stock: stockConfig.stock,
+            ticker: stockConfig.stock,
+            sector: stockConfig.sector_summary || null,
+            exposures: stockConfig.exposures || [],
+            price: { current_price: null, prev_close: null, status: 'failed' },
+            fundamentals: {},
+            news: [],
+            metrics: { pct_change_1d: null, pct_change_5d: null, avg_sentiment: 0 },
+            quality_gate: { status: 'DEGRADED', warnings: [`Fatal error: ${err.message}`] }
+          });
         }
 
-        // Polite delay between stocks (avoid rate-limiting)
-        if (i < stockUniverse.length - 1) await sleep(2000);
+        if (i < stockUniverse.length - 1) await sleep(1000);
       }
     }
 
-    // ── 5. Read rows for LLM (last 1-3 days) ─────────────────
-    currentPhase = 'Reading Recent Rows';
-    console.log('\n[Phase 4] Reading recent rows for report…');
-    const isMonday = new Date().getDay() === 1;
-    const rows = getRecentRows(isMonday ? 3 : 1);
-    console.log(`  → ${rows.length} row(s) found`);
-
-    // ── 6. Build LLM prompt ──────────────────────────────────
+    // ── 4. Build LLM prompt ──────────────────────────────────
     currentPhase = 'Building LLM Prompt';
-    console.log('\n[Phase 5] Building LLM prompt…');
+    console.log('\n[Phase 4] Building LLM prompt with data-quality gates…');
     const { prompt, _degraded } = buildGeminiPrompt({
-      rows,
+      stocks: processedStocks,
       macroMarketsText: macro_markets_text,
       macroNewsText: macro_news_text,
       stocksConfig: stockUniverse,
     });
     console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
 
-    // ── 7. Call LLM ──────────────────────────────────────────
+    // ── 5. Call LLM ──────────────────────────────────────────
     currentPhase = 'Generating LLM Report';
-    console.log('\n[Phase 6] Generating report via LLM…');
+    console.log('\n[Phase 5] Generating report via LLM…');
     let reportText;
     try {
       reportText = await generateReport(prompt);
@@ -247,63 +145,53 @@ async function run() {
       reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
     }
 
-    // ── 8. Render HTML + send email ───────────────────────────
+    // ── 6. Render HTML & Archive ──────────────────────────────
     currentPhase = 'Rendering HTML & Archiving';
     const reportDate = fmtDate();
     const html = renderHtml(reportText, reportDate);
+    const runDateStr = new Date().toISOString().split('T')[0];
 
-    // Archive report locally
-    let reportFilename = '';
+    // Local report archive
+    let reportFilename = `report_${runDateStr}.html`;
     try {
-      const fs = require('fs');
-      const path = require('path');
       const reportsDir = path.resolve('./reports');
       fs.mkdirSync(reportsDir, { recursive: true });
-      const runDateStr = new Date().toISOString().split('T')[0];
 
-      // Save HTML report
-      reportFilename = `report_${runDateStr}.html`;
-      const reportPath = path.join(reportsDir, reportFilename);
-      fs.writeFileSync(reportPath, html, 'utf8');
-      console.log(`  ✓ Saved local report to: ./reports/${reportFilename}`);
-
-      // Save JSON report
-      const jsonFilename = `report_${runDateStr}.json`;
-      const jsonPath = path.join(reportsDir, jsonFilename);
-      const reportJsonData = {
+      fs.writeFileSync(path.join(reportsDir, reportFilename), html, 'utf8');
+      fs.writeFileSync(path.join(reportsDir, `report_${runDateStr}.json`), JSON.stringify({
         date: runDateStr,
         tickers: stockUniverse.map(s => s.stock),
         degraded: _degraded || false,
-        report: reportText
-      };
-      fs.writeFileSync(jsonPath, JSON.stringify(reportJsonData, null, 2), 'utf8');
-      console.log(`  ✓ Saved local JSON report to: ./reports/${jsonFilename}`);
+        report: reportText,
+        stocks: processedStocks,
+      }, null, 2), 'utf8');
+      console.log(`  ✓ Saved local report snapshot to: ./reports/${reportFilename}`);
     } catch (err) {
-      console.error('  ✗ Failed to save local report:', err.message);
+      console.error('  ✗ Failed to save local report files:', err.message);
     }
 
-    // Save daily document to MongoDB
+    // Remote persistent store: MongoDB Atlas
     try {
-      const runDateStr = new Date().toISOString().split('T')[0];
       await saveDailyDataToMongo({
         runDate: runDateStr,
-        stocks: rows,
+        stocks: processedStocks,
         reportText,
         macro: {
           markets: macro_markets_text,
-          news: macro_news_text
+          news: macro_news_text,
         },
-        tickers: stockUniverse.map(s => s.stock)
+        tickers: stockUniverse.map(s => s.stock),
       });
     } catch (mongoErr) {
       console.error('  ✗ Failed to save to MongoDB:', mongoErr.message);
     }
 
+    // ── 7. Email Dispatch ─────────────────────────────────────
     currentPhase = 'Sending Email Dispatch';
-    console.log('\n[Phase 7] Sending email…');
+    console.log('\n[Phase 6] Sending email…');
     const isDryRun = process.argv.includes('--dry-run');
     if (isDryRun) {
-      console.log(`  ⚠ Dry-run mode: Skipping email dispatch. You can open and view your beautiful HTML report directly at: ./reports/${reportFilename}`);
+      console.log(`  ⚠ Dry-run mode: Skipping email dispatch. View report at: ./reports/${reportFilename}`);
     } else {
       try {
         await sendReport(html, reportDate);
@@ -322,7 +210,6 @@ async function run() {
     await sendErrorEmail(fatalError, currentPhase);
     throw fatalError;
   } finally {
-    // Gracefully close MongoDB connection
     await closeClient();
   }
 }
@@ -330,14 +217,12 @@ async function run() {
 // ──────────────────────────────────────────────
 // Entry — run now or via cron
 // ──────────────────────────────────────────────
-if (process.argv.includes('--now')) {
-  // Immediate one-shot run
+if (process.argv.includes('--now') || process.argv.includes('--dry-run')) {
   run().catch(err => {
     console.error('Fatal error:', err);
     process.exit(1);
   });
 } else {
-  // Scheduled run
   const schedule = process.env.CRON_SCHEDULE || '30 1 * * 1-5'; // Mon–Fri 7:00 AM IST
   const timezone = process.env.TIMEZONE || 'Asia/Kolkata';
 
