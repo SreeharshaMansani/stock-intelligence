@@ -27,6 +27,23 @@ function getDb() {
     if (hasT5) {
       console.log('[DB] Found old t5_summary column. Recreating stock_reports table...');
       _db.exec("DROP TABLE IF EXISTS stock_reports");
+    } else {
+      // Auto-migrate new fundamental columns if missing
+      const colNames = tableInfo.map(c => c.name);
+      const newCols = [
+        'roe', 'debt_to_equity', 'total_debt', 'pe_ratio', 'profit_margins', 'earnings_growth',
+        'interest_coverage', 'revenue_growth', 'eps_growth',
+        'operating_cashflow', 'net_income', 'free_cashflow', 'ocf_vs_net_income',
+        'forward_pe', 'institutions_pct',
+        'promoter_holding_pct', 'promoter_pledge_pct',
+        'next_earnings_date', 'fundamentals_fetch_status',
+      ];
+      for (const col of newCols) {
+        if (!colNames.includes(col)) {
+          console.log(`[DB] Auto-migrating stock_reports table: adding column ${col}...`);
+          _db.exec(`ALTER TABLE stock_reports ADD COLUMN ${col} TEXT DEFAULT 'N/A'`);
+        }
+      }
     }
   } catch (err) {
     // Ignore error if table does not exist
@@ -47,6 +64,25 @@ function getDb() {
       distance_52w_high_pct REAL DEFAULT 0,
       sources             TEXT,
       price_status        TEXT,
+      roe                    TEXT DEFAULT 'N/A',
+      debt_to_equity         TEXT DEFAULT 'N/A',
+      total_debt             TEXT DEFAULT 'N/A',
+      pe_ratio               TEXT DEFAULT 'N/A',
+      profit_margins         TEXT DEFAULT 'N/A',
+      earnings_growth        TEXT DEFAULT 'N/A',
+      interest_coverage      TEXT DEFAULT 'N/A',
+      revenue_growth         TEXT DEFAULT 'N/A',
+      eps_growth             TEXT DEFAULT 'N/A',
+      operating_cashflow     TEXT DEFAULT 'N/A',
+      net_income             TEXT DEFAULT 'N/A',
+      free_cashflow          TEXT DEFAULT 'N/A',
+      ocf_vs_net_income      TEXT DEFAULT 'N/A',
+      forward_pe             TEXT DEFAULT 'N/A',
+      institutions_pct       TEXT DEFAULT 'N/A',
+      promoter_holding_pct   TEXT DEFAULT 'N/A',
+      promoter_pledge_pct    TEXT DEFAULT 'N/A',
+      next_earnings_date     TEXT DEFAULT 'N/A',
+      fundamentals_fetch_status TEXT DEFAULT 'unknown',
       created_at          TEXT DEFAULT (datetime('now'))
     );
 
@@ -83,16 +119,63 @@ function cleanupOldRows(days = 3) {
 /** Insert a row (Insert Row node) */
 function insertRow(row) {
   const db = getDb();
+  const na = v => (v != null && v !== '') ? v : 'N/A';
+  const params = {
+    run_date: row.run_date,
+    stock: row.stock,
+    article_count: row.article_count || 0,
+    top_headline: row.top_headline || '',
+    news_text: row.news_text || '',
+    avg_sentiment: row.avg_sentiment || 0,
+    current_price: row.current_price || 0,
+    pct_change_1d: row.pct_change_1d || 0,
+    pct_change_5d: row.pct_change_5d || 0,
+    distance_52w_high_pct: row.distance_52w_high_pct || 0,
+    sources: row.sources || '',
+    price_status: row.price_status || 'unknown',
+    roe: na(row.roe),
+    debt_to_equity: na(row.debt_to_equity),
+    total_debt: na(row.total_debt),
+    pe_ratio: na(row.pe_ratio),
+    profit_margins: na(row.profit_margins),
+    earnings_growth: na(row.earnings_growth),
+    interest_coverage: na(row.interest_coverage),
+    revenue_growth: na(row.revenue_growth),
+    eps_growth: na(row.eps_growth),
+    operating_cashflow: na(row.operating_cashflow),
+    net_income: na(row.net_income),
+    free_cashflow: na(row.free_cashflow),
+    ocf_vs_net_income: na(row.ocf_vs_net_income),
+    forward_pe: na(row.forward_pe),
+    institutions_pct: na(row.institutions_pct),
+    promoter_holding_pct: na(row.promoter_holding_pct),
+    promoter_pledge_pct: na(row.promoter_pledge_pct),
+    next_earnings_date: na(row.next_earnings_date),
+    fundamentals_fetch_status: na(row.fundamentals_fetch_status),
+  };
+
   db.prepare(`
     INSERT INTO stock_reports
       (run_date, stock, article_count, top_headline, news_text,
        avg_sentiment, current_price, pct_change_1d, pct_change_5d,
-       distance_52w_high_pct, sources, price_status)
+       distance_52w_high_pct, sources, price_status,
+       roe, debt_to_equity, total_debt, pe_ratio, profit_margins, earnings_growth,
+       interest_coverage, revenue_growth, eps_growth,
+       operating_cashflow, net_income, free_cashflow, ocf_vs_net_income,
+       forward_pe, institutions_pct,
+       promoter_holding_pct, promoter_pledge_pct,
+       next_earnings_date, fundamentals_fetch_status)
     VALUES
       (@run_date, @stock, @article_count, @top_headline, @news_text,
        @avg_sentiment, @current_price, @pct_change_1d, @pct_change_5d,
-       @distance_52w_high_pct, @sources, @price_status)
-  `).run(row);
+       @distance_52w_high_pct, @sources, @price_status,
+       @roe, @debt_to_equity, @total_debt, @pe_ratio, @profit_margins, @earnings_growth,
+       @interest_coverage, @revenue_growth, @eps_growth,
+       @operating_cashflow, @net_income, @free_cashflow, @ocf_vs_net_income,
+       @forward_pe, @institutions_pct,
+       @promoter_holding_pct, @promoter_pledge_pct,
+       @next_earnings_date, @fundamentals_fetch_status)
+  `).run(params);
 }
 
 /** Get rows from last N days (Get Rows node) */

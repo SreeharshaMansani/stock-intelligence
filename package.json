@@ -4,7 +4,7 @@
   "description": "Daily Stock Intelligence Report — Oracle Free Tier",
   "main": "index.js",
   "scripts": {
-    "start": "node dashboard-server.js",
+    "start": "node index.js",
     "run-now": "node index.js --now",
     "dashboard": "node dashboard-server.js"
   },
@@ -14,8 +14,7 @@
     "dotenv": "^16.4.5",
     "fast-xml-parser": "^4.4.0",
     "googleapis": "^140.0.1",
-    "marked": "^12.0.0",
-    "node-cron": "^3.0.3",
-    "nodemailer": "^6.9.13"
+    "mongodb": "^7.6.0",
+    "node-cron": "^3.0.3"
   }
 }

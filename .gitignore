@@ -27,3 +27,8 @@ Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
+.agents/
+scratch/
+test.txt
+*.docx
+*.pdf

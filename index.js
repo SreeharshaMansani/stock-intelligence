@@ -16,12 +16,13 @@ require('dotenv').config();
 const cron = require('node-cron');
 
 const { cleanupOldRows, insertRow, getRecentRows } = require('./src/db');
-const { buildStockUniverse }                        = require('./src/sheets');
-const { fetchMacroMarkets, fetchMacroNews }         = require('./src/macro');
-const { buildExposureMap }                          = require('./src/exposure');
-const { processStock }                              = require('./src/stock');
+const { buildStockUniverse } = require('./src/sheets');
+const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
+const { buildExposureMap } = require('./src/exposure');
+const { processStock } = require('./src/stock');
 const { buildGeminiPrompt, generateReport, renderHtml } = require('./src/gemini');
-const { sendReport }                                = require('./src/email');
+const { sendReport } = require('./src/email');
+const { saveDailyDataToMongo } = require('./src/mongo');
 
 // ──────────────────────────────────────────────
 // Helpers
@@ -138,7 +139,7 @@ async function run() {
       fetchMacroNews(),
     ]);
     const { macro_markets_text } = macroMarketsResult;
-    const { macro_news_text }    = macroNewsResult;
+    const { macro_news_text } = macroNewsResult;
     console.log('  → macro_status:', macroMarketsResult.macro_status);
 
     // ── 4. Exposure news map ───────────────────────────────────
@@ -158,23 +159,68 @@ async function run() {
           const row = await processStock(stockConfig);
           // Insert into SQLite (Insert Row node)
           insertRow({
-            run_date:              row.run_date,
-            stock:                 row.stock,
-            article_count:         row.article_count,
-            top_headline:          row.top_headline,
-            news_text:             row.news_text,
-            avg_sentiment:         row.avg_sentiment,
-            current_price:         row.current_price,
-            pct_change_1d:         row.pct_change_1d,
-            pct_change_5d:         row.pct_change_5d,
+            run_date: row.run_date,
+            stock: row.stock,
+            article_count: row.article_count,
+            top_headline: row.top_headline,
+            news_text: row.news_text,
+            avg_sentiment: row.avg_sentiment,
+            current_price: row.current_price,
+            pct_change_1d: row.pct_change_1d,
+            pct_change_5d: row.pct_change_5d,
             distance_52w_high_pct: row.distance_52w_high_pct,
-            sources:               row.sources,
-            price_status:          row.price_status,
+            sources: row.sources,
+            price_status: row.price_status,
+            roe: row.roe,
+            debt_to_equity: row.debt_to_equity,
+            total_debt: row.total_debt,
+            pe_ratio: row.pe_ratio,
+            profit_margins: row.profit_margins,
+            earnings_growth: row.earnings_growth,
+            interest_coverage: row.interest_coverage,
+            revenue_growth: row.revenue_growth,
+            eps_growth: row.eps_growth,
+            operating_cashflow: row.operating_cashflow,
+            net_income: row.net_income,
+            free_cashflow: row.free_cashflow,
+            ocf_vs_net_income: row.ocf_vs_net_income,
+            forward_pe: row.forward_pe,
+            institutions_pct: row.institutions_pct,
+            promoter_holding_pct: row.promoter_holding_pct,
+            promoter_pledge_pct: row.promoter_pledge_pct,
+            next_earnings_date: row.next_earnings_date,
+            fundamentals_fetch_status: row.fundamentals_fetch_status,
           });
-          console.log(`  ✓ ${row.stock} — ${row.article_count} articles, price ₹${row.current_price} (${row.price_status})`);
+          console.log(`  ✓ ${row.stock} — ${row.article_count} articles | ₹${row.current_price} (${row.price_status}) | Fundamentals: ${row.fundamentals_fetch_status} | FCF: ${row.free_cashflow} | Promoter: ${row.promoter_holding_pct} | Pledge: ${row.promoter_pledge_pct}`);
         } catch (err) {
           console.error(`  ✗ ${stockConfig.stock} failed:`, err.message);
-          throw new Error(`Stock processing failed for ${stockConfig.stock}: ${err.message}`);
+          try {
+            insertRow({
+              run_date: new Date().toISOString().split('T')[0],
+              stock: stockConfig.stock,
+              article_count: 0,
+              top_headline: 'Fetch Failed: Data could not be retrieved',
+              news_text: `Failed to retrieve news or price data for ${stockConfig.stock} today. Error: ${err.message}`,
+              avg_sentiment: 0,
+              current_price: 0,
+              pct_change_1d: 0,
+              pct_change_5d: 0,
+              distance_52w_high_pct: 0,
+              sources: 'none',
+              price_status: 'fetch_failed',
+              roe: 'N/A', debt_to_equity: 'N/A', total_debt: 'N/A',
+              pe_ratio: 'N/A', profit_margins: 'N/A', earnings_growth: 'N/A',
+              interest_coverage: 'N/A', revenue_growth: 'N/A', eps_growth: 'N/A',
+              operating_cashflow: 'N/A', net_income: 'N/A', free_cashflow: 'N/A',
+              ocf_vs_net_income: 'N/A', forward_pe: 'N/A', institutions_pct: 'N/A',
+              promoter_holding_pct: 'N/A', promoter_pledge_pct: 'N/A',
+              next_earnings_date: 'N/A', fundamentals_fetch_status: 'failed',
+            });
+
+            console.log(`  ✓ Registered failed stock ${stockConfig.stock} with fallback row.`);
+          } catch (dbErr) {
+            console.error(`  ✗ Failed to insert fallback row for ${stockConfig.stock}:`, dbErr.message);
+          }
         }
 
         // Polite delay between stocks (avoid rate-limiting)
@@ -195,9 +241,9 @@ async function run() {
     const { prompt, _degraded } = buildGeminiPrompt({
       rows,
       macroMarketsText: macro_markets_text,
-      macroNewsText:    macro_news_text,
+      macroNewsText: macro_news_text,
       exposureMap,
-      stocksConfig:     stockUniverse,
+      stocksConfig: stockUniverse,
     });
     console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
 
@@ -226,7 +272,7 @@ async function run() {
       const reportsDir = path.resolve('./reports');
       fs.mkdirSync(reportsDir, { recursive: true });
       const runDateStr = new Date().toISOString().split('T')[0];
-      
+
       // Save HTML report
       reportFilename = `report_${runDateStr}.html`;
       const reportPath = path.join(reportsDir, reportFilename);
@@ -246,6 +292,23 @@ async function run() {
       console.log(`  ✓ Saved local JSON report to: ./reports/${jsonFilename}`);
     } catch (err) {
       console.error('  ✗ Failed to save local report:', err.message);
+    }
+
+    // Save daily document to MongoDB (pure write-only storage)
+    try {
+      const runDateStr = new Date().toISOString().split('T')[0];
+      await saveDailyDataToMongo({
+        runDate: runDateStr,
+        stocks: rows,
+        reportText,
+        macro: {
+          markets: macro_markets_text,
+          news: macro_news_text
+        },
+        tickers: stockUniverse.map(s => s.stock)
+      });
+    } catch (mongoErr) {
+      console.error('  ✗ Failed to save to MongoDB:', mongoErr.message);
     }
 
     currentPhase = 'Sending Email Dispatch';
@@ -285,7 +348,7 @@ if (process.argv.includes('--now')) {
 } else {
   // Scheduled run
   const schedule = process.env.CRON_SCHEDULE || '30 1 * * 1-5'; // Mon–Fri 7:00 AM IST
-  const timezone = process.env.TIMEZONE      || 'Asia/Kolkata';
+  const timezone = process.env.TIMEZONE || 'Asia/Kolkata';
 
   console.log(`Stock Intelligence scheduler starting…`);
   console.log(`  Schedule : ${schedule}`);
