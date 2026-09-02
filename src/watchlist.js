@@ -28,7 +28,6 @@ async function buildStockUniverse() {
       sector_summary: doc.sector_summary || '',
       exposures,
       exposure_source: exposures.length > 0 ? 'mongodb' : 'empty',
-      _system_status_sheet: 'ok',
     };
   });
 

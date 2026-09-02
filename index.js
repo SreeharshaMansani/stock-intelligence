@@ -32,9 +32,9 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 // Core pipeline
 // ──────────────────────────────────────────────
 async function sendErrorEmail(error, phase) {
-  const isDryRun = process.argv.includes('--dry-run') || process.argv.includes('--mock');
+  const isDryRun = process.argv.includes('--dry-run');
   if (isDryRun) {
-    console.log(`  ⚠ Dry-run/Mock mode: Skipping failure email dispatch for error in phase [${phase}].`);
+    console.log(`  ⚠ Dry-run mode: Skipping failure email dispatch for error in phase [${phase}].`);
     return;
   }
 
@@ -126,7 +126,6 @@ async function run() {
     currentPhase = 'Building Stock Universe';
     console.log('\n[Phase 1] Building stock universe from MongoDB…');
     const stockUniverse = await buildStockUniverse();
-    console.log(`  → ${stockUniverse.length} stock(s) loaded`);
 
     // ── 3. Macro context (parallel) ───────────────────────────
     currentPhase = 'Fetching Macro Context';
@@ -302,9 +301,9 @@ async function run() {
 
     currentPhase = 'Sending Email Dispatch';
     console.log('\n[Phase 7] Sending email…');
-    const isDryRun = process.argv.includes('--dry-run') || process.argv.includes('--mock');
+    const isDryRun = process.argv.includes('--dry-run');
     if (isDryRun) {
-      console.log(`  ⚠ Dry-run/Mock mode: Skipping email dispatch. You can open and view your beautiful HTML report directly at: ./reports/${reportFilename}`);
+      console.log(`  ⚠ Dry-run mode: Skipping email dispatch. You can open and view your beautiful HTML report directly at: ./reports/${reportFilename}`);
     } else {
       try {
         await sendReport(html, reportDate);

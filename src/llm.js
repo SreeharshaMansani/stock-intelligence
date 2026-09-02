@@ -25,30 +25,6 @@ async function callWithRetry(fn, retries = 3, delayMs = 2000) {
 function buildGeminiPrompt({ rows, macroMarketsText, macroNewsText, stocksConfig }) {
   const today = new Date().toISOString().split('T')[0];
 
-  const sheetFailed = stocksConfig.length > 0 && stocksConfig[0]._system_status_sheet === 'failed';
-  const noStocks = stocksConfig.length === 0 || stocksConfig[0].stock === 'NO_STOCKS';
-
-  if (sheetFailed || noStocks) {
-    return {
-      prompt: `You are sending a system status email. Today the daily stock workflow could not retrieve the stock universe from the watchlist database, so no per-stock analysis is possible.
-
-Write a brief plain-text report (3-5 sentences) that:
-1. States clearly that the stock universe could not be retrieved from the watchlist database today
-2. Notes today's date: ${today}
-3. Includes today's macro market state (if available below) as a courtesy
-4. Suggests checking MongoDB connection and stock watchlist configuration
-
-${macroMarketsText}
-
-${macroNewsText}
-
-DO NOT make up stock-specific information. The user needs to know the system is in a degraded state.`,
-      row_count: 0,
-      _degraded: true,
-      _reason: 'watchlist_unavailable',
-    };
-  }
-
   if (rows.length === 0) {
     return {
       prompt: `You are sending a system status email. The stock universe was loaded successfully but no daily data was inserted today, indicating the per-stock data fetching failed for all stocks.
@@ -138,14 +114,6 @@ ${macroNewsText}`,
       dataQualityLine = `DATA_QUALITY: DEGRADED — ${missingFields.length}/15 metrics unavailable (${missingFields.join(', ')}). Base analysis on price action, news, and your company knowledge.`;
     }
 
-    const webSearchBlock = (latest._web_search_text && latest._web_search_text.trim())
-      ? `\n${latest._web_search_text}`
-      : '';
-
-    const exposureNewsBlock = (latest._exposure_news_text && latest._exposure_news_text.trim())
-      ? `\n${latest._exposure_news_text}`
-      : '';
-
     let block = `=== STOCK: ${stock} ===
 SECTOR: ${config.sector_summary || 'N/A'}
 LATEST_DATE: ${latest.run_date}
@@ -166,7 +134,7 @@ DIRECT NEWS ARTICLES:
 ${latest.news_text}
 DIRECT SENTIMENT: ${sentimentLabel} (score ${latest.avg_sentiment})
 EXPOSURE CONTEXT (${myExposures.length} tracked watchlist themes):
-${exposureText}${webSearchBlock}${exposureNewsBlock}`;
+${exposureText}`;
 
     if (older.length > 0) {
       block += `\nPRIOR_CONTEXT: ${older.map(o => `[${o.run_date}] ${o.top_headline} (sentiment ${o.avg_sentiment})`).join(' | ')}`;
@@ -286,7 +254,7 @@ async function generateReport(prompt) {
       }
 
       const content = res.data?.choices?.[0]?.message?.content;
-      if (content && typeof content === 'string' && content.trim().length > 50) {
+      if (content && typeof content === 'string' && content.trim().length > 10) {
         return content.trim();
       }
       console.warn(`[LLM] Tier [${tier.label} - ${tier.model}] returned empty or short response. Trying next configured provider...`);

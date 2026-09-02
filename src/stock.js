@@ -135,7 +135,6 @@ function buildNewsBundle(articles) {
   const snippets = articles.map(a => a.snippet || '');
   const sources = articles.map(a => a.source);
   const sentiments = articles.map(a => a.sentiment);
-  const links = articles.map(a => a.link);
 
   const article_count = titles.length;
   const top_headline = titles[0] || '';
@@ -146,7 +145,7 @@ function buildNewsBundle(articles) {
     ? 'No company-specific news available in last 36 hours'
     : titles.map((t, i) => `Title: ${t}\nSummary: ${snippets[i] || ''}`).join('\n\n').slice(0, 4000);
 
-  return { article_count, top_headline, avg_sentiment, sources_csv, news_text, titles, snippets, sources: sources_csv, links };
+  return { article_count, top_headline, avg_sentiment, sources_csv, news_text };
 }
 
 
@@ -615,11 +614,6 @@ async function processStock(stockConfig) {
     fundamentals_fetch_status: fundamentals.fundamentals_fetch_status,
     promoter_holding_pct: promoterData.promoter_holding_pct,
     promoter_pledge_pct: promoterData.promoter_pledge_pct,
-    _web_search_text: webSearchText,
-    _exposure_news_text: exposureNewsText,
-    _bundle: bundle,
-    _price: priceData,
-    _fundamentals: { ...fundamentals, ...promoterData },
   };
 }
 

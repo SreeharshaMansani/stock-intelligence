@@ -17,17 +17,7 @@ let lastRunDate = null;
 // ──────────────────────────────────────────────
 // MongoDB helpers (lazy init)
 // ──────────────────────────────────────────────
-let _db = null;
-async function getDb() {
-  if (_db) return _db;
-  const { MongoClient } = require('mongodb');
-  const uri = process.env.MONGODB_URI;
-  if (!uri) throw new Error('MONGODB_URI not set');
-  const client = new MongoClient(uri, { tls: true, connectTimeoutMS: 10000, serverSelectionTimeoutMS: 10000 });
-  await client.connect();
-  _db = client.db(process.env.MONGODB_DB_NAME || 'stock_intelligence');
-  return _db;
-}
+const { getDataDb, getReportsDb, getDb } = require('./src/mongoClient');
 
 // ──────────────────────────────────────────────
 // Auth middleware
@@ -239,7 +229,7 @@ const server = http.createServer(async (req, res) => {
 
     // ── RUNS ──────────────────────────────────────────────────
     if (pathname === '/api/runs' && req.method === 'GET') {
-      const db = await getDb();
+      const db = await getReportsDb();
       const limit = parseInt(params.limit || '10', 10);
       const runs = await db.collection('daily_reports')
         .find({})
@@ -253,8 +243,8 @@ const server = http.createServer(async (req, res) => {
     const runMatch = pathname.match(/^\/api\/runs\/(.+)$/);
     if (runMatch && req.method === 'GET') {
       const date = runMatch[1];
-      const db = await getDb();
-      const run = await db.collection('daily_reports').findOne({ run_date: date });
+      const db = await getReportsDb();
+      const run = await db.collection('daily_reports').findOne({ run_date: date }, { sort: { created_at: -1 } });
       if (!run) return error(res, 'Run not found', 404);
       return json(res, { run });
     }

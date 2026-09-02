@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('./mongoClient');
+const { getReportsDb } = require('./mongoClient');
 
 
 async function saveDailyDataToMongo(data) {
@@ -11,7 +11,7 @@ async function saveDailyDataToMongo(data) {
   }
 
   try {
-    const db = await getDb();
+    const db = await getReportsDb();
     const collectionName = process.env.MONGODB_COLLECTION || 'daily_reports';
     const collection = db.collection(collectionName);
 
@@ -26,7 +26,7 @@ async function saveDailyDataToMongo(data) {
     };
 
     const result = await collection.insertOne(document);
-    const dbName = process.env.MONGODB_DB_NAME || 'stock_intelligence';
+    const dbName = db.databaseName;
     console.log(`[MongoDB] ✓ Successfully stored daily document (ID: ${result.insertedId}) in ${dbName}.${collectionName}`);
   } catch (err) {
     console.error(`[MongoDB] ✗ Failed to store document to MongoDB:`, err.message);

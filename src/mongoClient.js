@@ -3,8 +3,6 @@
 const { MongoClient } = require('mongodb');
 
 let _client = null;
-let _db = null;
-
 
 async function getClient() {
   if (_client) return _client;
@@ -25,23 +23,30 @@ async function getClient() {
   return _client;
 }
 
-async function getDb() {
-  if (_db) return _db;
-
+async function getDb(dbNameOverride) {
   const client = await getClient();
-  const dbName = process.env.MONGODB_DB_NAME || 'stock_intelligence';
-  _db = client.db(dbName);
-  return _db;
+  const dbName = dbNameOverride || process.env.MONGODB_DATA_DB_NAME || process.env.MONGODB_DB_NAME || 'stock_intelligence_data';
+  return client.db(dbName);
 }
 
+async function getDataDb() {
+  const client = await getClient();
+  const dbName = process.env.MONGODB_DATA_DB_NAME || process.env.MONGODB_DB_NAME || 'stock_intelligence_data';
+  return client.db(dbName);
+}
+
+async function getReportsDb() {
+  const client = await getClient();
+  const dbName = process.env.MONGODB_REPORTS_DB_NAME || process.env.MONGODB_DB_NAME || 'stock_intelligence_reports';
+  return client.db(dbName);
+}
 
 async function closeClient() {
   if (_client) {
     await _client.close().catch(() => { });
     _client = null;
-    _db = null;
     console.log('[MongoDB] Connection closed.');
   }
 }
 
-module.exports = { getClient, getDb, closeClient };
+module.exports = { getClient, getDb, getDataDb, getReportsDb, closeClient };

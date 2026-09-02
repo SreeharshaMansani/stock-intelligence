@@ -30,16 +30,4 @@ function getConfig(key, defaultValue) {
 }
 
 
-function requireConfig(key) {
-  const val = getConfig(key);
-  if (!val) {
-    throw new Error(`[Config] Required config key "${key}" not found in MongoDB app_config.`);
-  }
-  return val;
-}
-
-function clearConfigCache() {
-  _configCache = null;
-}
-
-module.exports = { loadConfig, getConfig, requireConfig, clearConfigCache };
+module.exports = { loadConfig, getConfig };
