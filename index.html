@@ -1,1131 +1,634 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scroll-smooth">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Daily Stock Intelligence — README</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Clash+Display:wght@400;500;600;700&family=Sora:wght@300;400;500;600&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --bg:        #080c10;
-    --surface:   #0e1318;
-    --surface2:  #141b22;
-    --border:    rgba(255,255,255,0.07);
-    --accent:    #00e5a0;
-    --accent2:   #ff6d5a;
-    --accent3:   #5b8fff;
-    --text:      #e2eaf3;
-    --muted:     #5a6b7d;
-    --mono:      'DM Mono', monospace;
-    --display:   'Clash Display', sans-serif;
-    --body:      'Sora', sans-serif;
-  }
-
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-  html { scroll-behavior: smooth; }
-
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--body);
-    font-size: 15px;
-    line-height: 1.7;
-    overflow-x: hidden;
-  }
-
-  /* ── Noise texture overlay ── */
-  body::before {
-    content: '';
-    position: fixed; inset: 0;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
-    pointer-events: none; z-index: 0;
-  }
-
-  /* ── Hero ── */
-  .hero {
-    position: relative;
-    min-height: 100vh;
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    text-align: center;
-    padding: 60px 24px;
-    overflow: hidden;
-  }
-
-  .hero-grid {
-    position: absolute; inset: 0;
-    background-image:
-      linear-gradient(rgba(0,229,160,0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0,229,160,0.04) 1px, transparent 1px);
-    background-size: 60px 60px;
-    animation: gridPan 20s linear infinite;
-  }
-
-  @keyframes gridPan { from { transform: translateY(0); } to { transform: translateY(60px); } }
-
-  .hero-glow {
-    position: absolute;
-    width: 700px; height: 700px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(0,229,160,0.10) 0%, transparent 70%);
-    animation: pulse 6s ease-in-out infinite;
-    pointer-events: none;
-  }
-
-  @keyframes pulse {
-    0%, 100% { transform: scale(1); opacity: 0.8; }
-    50% { transform: scale(1.1); opacity: 1; }
-  }
-
-  .badge-row {
-    display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
-    margin-bottom: 28px;
-    animation: fadeUp 0.6s ease both;
-  }
-
-  .badge {
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 4px 12px;
-    border-radius: 20px;
-    border: 1px solid;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-  .badge-green  { color: var(--accent);  border-color: rgba(0,229,160,0.3);  background: rgba(0,229,160,0.06); }
-  .badge-red    { color: var(--accent2); border-color: rgba(255,109,90,0.3); background: rgba(255,109,90,0.06); }
-  .badge-blue   { color: var(--accent3); border-color: rgba(91,143,255,0.3); background: rgba(91,143,255,0.06); }
-
-  .hero-title {
-    font-family: var(--display);
-    font-size: clamp(42px, 8vw, 86px);
-    font-weight: 700;
-    line-height: 1.0;
-    letter-spacing: -0.02em;
-    position: relative; z-index: 1;
-    animation: fadeUp 0.7s 0.1s ease both;
-  }
-
-  .hero-title .accent { color: var(--accent); }
-  .hero-title .dim    { color: var(--muted); }
-
-  .hero-sub {
-    font-size: 16px; color: var(--muted);
-    max-width: 560px; margin: 20px auto 40px;
-    font-weight: 300; letter-spacing: 0.01em;
-    position: relative; z-index: 1;
-    animation: fadeUp 0.7s 0.2s ease both;
-  }
-
-  .hero-stats {
-    display: flex; gap: 40px; justify-content: center; flex-wrap: wrap;
-    position: relative; z-index: 1;
-    animation: fadeUp 0.7s 0.35s ease both;
-  }
-
-  .stat { text-align: center; }
-  .stat-num {
-    font-family: var(--display);
-    font-size: 36px; font-weight: 700;
-    color: var(--accent);
-    display: block;
-  }
-  .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; font-family: var(--mono); }
-
-  .scroll-hint {
-    position: absolute; bottom: 32px;
-    display: flex; flex-direction: column; align-items: center; gap: 8px;
-    color: var(--muted); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
-    font-family: var(--mono);
-    animation: fadeUp 0.7s 0.5s ease both;
-  }
-  .scroll-line {
-    width: 1px; height: 40px;
-    background: linear-gradient(to bottom, var(--muted), transparent);
-    animation: scrollLine 2s ease-in-out infinite;
-  }
-  @keyframes scrollLine { 0%, 100% { opacity: 0.3; transform: scaleY(1); } 50% { opacity: 1; transform: scaleY(0.6); } }
-
-  @keyframes fadeUp {
-    from { opacity: 0; transform: translateY(24px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-
-  /* ── Shared Section Layout ── */
-  .section {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 80px 24px;
-  }
-
-  .section-label {
-    font-family: var(--mono);
-    font-size: 11px; color: var(--accent);
-    text-transform: uppercase; letter-spacing: 0.15em;
-    margin-bottom: 12px;
-    display: flex; align-items: center; gap: 10px;
-  }
-  .section-label::after {
-    content: ''; flex: 1; height: 1px;
-    background: linear-gradient(to right, rgba(0,229,160,0.3), transparent);
-  }
-
-  .section-title {
-    font-family: var(--display);
-    font-size: clamp(28px, 4vw, 42px);
-    font-weight: 600; line-height: 1.1;
-    letter-spacing: -0.02em;
-    margin-bottom: 16px;
-  }
-
-  .section-body { color: var(--muted); max-width: 600px; }
-
-  /* ── Pipeline Flowchart ── */
-  .pipeline-wrap {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 48px 32px;
-    margin-top: 48px;
-    position: relative;
-    overflow: hidden;
-  }
-
-  .pipeline-wrap::before {
-    content: '';
-    position: absolute; top: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  }
-
-  .pipeline {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    position: relative;
-  }
-
-  .pipeline-step {
-    display: grid;
-    grid-template-columns: 48px 1fr;
-    gap: 0 20px;
-    position: relative;
-  }
-
-  .step-spine {
-    display: flex; flex-direction: column; align-items: center;
-  }
-
-  .step-dot {
-    width: 14px; height: 14px;
-    border-radius: 50%;
-    border: 2px solid var(--accent);
-    background: var(--bg);
-    flex-shrink: 0;
-    margin-top: 18px;
-    position: relative;
-    z-index: 1;
-    transition: background 0.3s;
-  }
-
-  .pipeline-step:hover .step-dot { background: var(--accent); }
-
-  .step-line {
-    width: 2px;
-    flex: 1;
-    background: linear-gradient(to bottom, rgba(0,229,160,0.25), rgba(0,229,160,0.05));
-    min-height: 24px;
-  }
-
-  .pipeline-step:last-child .step-line { display: none; }
-
-  .step-card {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 16px 20px;
-    margin-bottom: 16px;
-    transition: border-color 0.3s, transform 0.3s;
-    cursor: default;
-  }
-
-  .pipeline-step:hover .step-card {
-    border-color: rgba(0,229,160,0.25);
-    transform: translateX(4px);
-  }
-
-  .step-num {
-    font-family: var(--mono);
-    font-size: 10px; color: var(--muted);
-    letter-spacing: 0.1em; margin-bottom: 4px;
-  }
-
-  .step-name {
-    font-family: var(--display);
-    font-size: 17px; font-weight: 600;
-    margin-bottom: 4px;
-  }
-
-  .step-desc { font-size: 13px; color: var(--muted); }
-
-  .step-tags {
-    display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px;
-  }
-
-  .step-tag {
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 2px 8px;
-    border-radius: 4px;
-    background: rgba(255,255,255,0.04);
-    color: var(--muted);
-    border: 1px solid var(--border);
-  }
-
-  /* ── Architecture diagram ── */
-  .arch-diagram {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 40px 24px;
-    margin-top: 48px;
-    position: relative;
-    overflow: hidden;
-  }
-
-  .arch-diagram::before {
-    content: '';
-    position: absolute; top: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, transparent, var(--accent3), transparent);
-  }
-
-  .arch-grid {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr auto 1fr;
-    gap: 0;
-    align-items: center;
-  }
-
-  .arch-node {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px 16px;
-    text-align: center;
-    transition: border-color 0.3s;
-  }
-
-  .arch-node:hover { border-color: rgba(91,143,255,0.4); }
-
-  .arch-node-icon {
-    font-size: 28px; margin-bottom: 8px; display: block;
-  }
-
-  .arch-node-name {
-    font-family: var(--display);
-    font-size: 13px; font-weight: 600; margin-bottom: 3px;
-  }
-
-  .arch-node-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
-
-  .arch-arrow {
-    display: flex; flex-direction: column; align-items: center;
-    gap: 4px; padding: 0 8px;
-  }
-
-  .arch-arrow-line {
-    width: 40px; height: 2px;
-    background: linear-gradient(90deg, var(--muted), rgba(91,143,255,0.6));
-    position: relative;
-  }
-
-  .arch-arrow-line::after {
-    content: '';
-    position: absolute; right: -5px; top: -4px;
-    border: 5px solid transparent;
-    border-left-color: rgba(91,143,255,0.6);
-    border-right: none;
-  }
-
-  .arch-label { font-family: var(--mono); font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-
-  /* ── Setup cards ── */
-  .setup-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 16px;
-    margin-top: 48px;
-  }
-
-  .setup-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 28px 24px;
-    position: relative; overflow: hidden;
-    transition: border-color 0.3s, transform 0.3s;
-  }
-
-  .setup-card:hover {
-    border-color: rgba(0,229,160,0.2);
-    transform: translateY(-3px);
-  }
-
-  .setup-card::after {
-    content: '';
-    position: absolute; top: 0; left: 0; right: 0; height: 2px;
-  }
-
-  .setup-card.c1::after { background: var(--accent); }
-  .setup-card.c2::after { background: var(--accent2); }
-  .setup-card.c3::after { background: var(--accent3); }
-  .setup-card.c4::after { background: #c084fc; }
-
-  .setup-num {
-    font-family: var(--mono);
-    font-size: 11px; color: var(--muted);
-    letter-spacing: 0.1em; margin-bottom: 12px;
-  }
-
-  .setup-title {
-    font-family: var(--display);
-    font-size: 19px; font-weight: 600; margin-bottom: 10px;
-  }
-
-  .setup-desc { font-size: 13px; color: var(--muted); line-height: 1.6; }
-
-  .setup-steps {
-    list-style: none; margin-top: 16px; display: flex; flex-direction: column; gap: 8px;
-  }
-
-  .setup-steps li {
-    font-size: 13px; color: var(--muted);
-    display: flex; gap: 10px; align-items: flex-start;
-  }
-
-  .setup-steps li::before {
-    content: '→';
-    color: var(--accent); flex-shrink: 0; margin-top: 1px;
-  }
-
-  /* ── Env table ── */
-  .env-table {
-    width: 100%; border-collapse: collapse;
-    margin-top: 48px; font-size: 13px;
-  }
-
-  .env-table th {
-    font-family: var(--mono);
-    font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em;
-    color: var(--muted); padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
-    text-align: left; font-weight: 400;
-  }
-
-  .env-table td {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-
-  .env-table tr:hover td { background: rgba(255,255,255,0.02); }
-
-  .env-key {
-    font-family: var(--mono);
-    color: var(--accent); font-size: 12px;
-    white-space: nowrap;
-  }
-
-  .env-desc { color: var(--muted); }
-  .env-example { font-family: var(--mono); font-size: 11px; color: var(--muted); opacity: 0.6; }
-
-  /* ── Code blocks ── */
-  .code-block {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    overflow: hidden;
-    margin-top: 24px;
-  }
-
-  .code-header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
-    background: rgba(255,255,255,0.02);
-  }
-
-  .code-dots { display: flex; gap: 6px; }
-  .code-dot {
-    width: 10px; height: 10px; border-radius: 50%;
-  }
-  .code-dot:nth-child(1) { background: #ff5f57; }
-  .code-dot:nth-child(2) { background: #febc2e; }
-  .code-dot:nth-child(3) { background: #28c840; }
-
-  .code-filename {
-    font-family: var(--mono);
-    font-size: 11px; color: var(--muted);
-    letter-spacing: 0.05em;
-  }
-
-  .code-body {
-    padding: 20px;
-    font-family: var(--mono);
-    font-size: 13px;
-    line-height: 1.7;
-    overflow-x: auto;
-  }
-
-  .code-body .cmt  { color: #4a5568; }
-  .code-body .cmd  { color: var(--accent); }
-  .code-body .flag { color: var(--accent3); }
-  .code-body .str  { color: #f6ad55; }
-
-  /* ── File tree ── */
-  .tree {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 24px 28px;
-    font-family: var(--mono);
-    font-size: 13px;
-    line-height: 2;
-    margin-top: 48px;
-  }
-
-  .tree-dir  { color: var(--accent3); }
-  .tree-file { color: var(--text); }
-  .tree-dim  { color: var(--muted); }
-  .tree-key  { color: var(--accent); }
-  .indent    { padding-left: 20px; }
-  .indent2   { padding-left: 40px; }
-
-  /* ── Cloud section ── */
-  .cloud-steps {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 1px;
-    background: var(--border);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    overflow: hidden;
-    margin-top: 48px;
-  }
-
-  .cloud-step {
-    background: var(--surface);
-    padding: 28px 20px;
-    transition: background 0.2s;
-  }
-
-  .cloud-step:hover { background: var(--surface2); }
-
-  .cloud-step-num {
-    font-family: var(--display);
-    font-size: 40px; font-weight: 700;
-    color: rgba(0,229,160,0.15);
-    line-height: 1; margin-bottom: 12px;
-  }
-
-  .cloud-step-name {
-    font-family: var(--display);
-    font-size: 15px; font-weight: 600;
-    margin-bottom: 8px;
-  }
-
-  .cloud-step-desc { font-size: 12px; color: var(--muted); line-height: 1.6; }
-
-  .cloud-link {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 11px; color: var(--accent3);
-    font-family: var(--mono);
-    margin-top: 8px;
-    text-decoration: none;
-  }
-
-  /* ── Signal badges ── */
-  .signals {
-    display: flex; gap: 12px; flex-wrap: wrap;
-    margin-top: 48px;
-  }
-
-  .signal {
-    flex: 1; min-width: 120px;
-    border-radius: 12px;
-    padding: 20px;
-    text-align: center;
-  }
-
-  .signal-name {
-    font-family: var(--mono);
-    font-size: 14px; font-weight: 500;
-    letter-spacing: 0.1em;
-    margin-bottom: 6px;
-  }
-
-  .signal-desc { font-size: 11px; opacity: 0.7; }
-
-  .sig-buy  { background: rgba(39,174,96,0.12);  border: 1px solid rgba(39,174,96,0.3);  }
-  .sig-buy  .signal-name { color: #2ecc71; }
-  .sig-hold { background: rgba(243,156,18,0.12); border: 1px solid rgba(243,156,18,0.3); }
-  .sig-hold .signal-name { color: #f39c12; }
-  .sig-wait { background: rgba(127,140,141,0.12);border: 1px solid rgba(127,140,141,0.3);}
-  .sig-wait .signal-name { color: #95a5a6; }
-  .sig-sell { background: rgba(231,76,60,0.12);  border: 1px solid rgba(231,76,60,0.3);  }
-  .sig-sell .signal-name { color: #e74c3c; }
-
-  /* ── Footer ── */
-  footer {
-    border-top: 1px solid var(--border);
-    padding: 48px 24px;
-    text-align: center;
-    color: var(--muted);
-    font-size: 13px;
-    font-family: var(--mono);
-  }
-
-  footer strong { color: var(--accent); }
-
-  /* ── Divider ── */
-  .divider {
-    border: none;
-    border-top: 1px solid var(--border);
-    margin: 0;
-  }
-
-  /* ── Scroll reveal ── */
-  .reveal {
-    opacity: 0;
-    transform: translateY(32px);
-    transition: opacity 0.7s ease, transform 0.7s ease;
-  }
-  .reveal.visible {
-    opacity: 1;
-    transform: translateY(0);
-  }
-
-  /* ── Warning / note box ── */
-  .note {
-    background: rgba(255,109,90,0.07);
-    border: 1px solid rgba(255,109,90,0.2);
-    border-radius: 12px;
-    padding: 16px 20px;
-    margin-top: 24px;
-    font-size: 13px; color: var(--muted);
-    display: flex; gap: 12px; align-items: flex-start;
-  }
-
-  .note-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
-
-  /* ── Responsive ── */
-  @media (max-width: 640px) {
-    .arch-grid { grid-template-columns: 1fr; gap: 12px; }
-    .arch-arrow { display: none; }
-    .signals { flex-direction: column; }
-  }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stock Intelligence — Autonomous Daily Market Intelligence Pipeline</title>
+  <meta name="description" content="A personal autonomous market research bot running daily at 7:00 AM IST. Features a 24-hour visual timeline, interactive decision matrix, and AI synthesized email delivery.">
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg: #07090e;
+      --card-bg: rgba(15, 23, 42, 0.7);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --card-border-hover: rgba(255, 255, 255, 0.18);
+      --accent: #10b981;
+      --accent-glow: rgba(16, 185, 129, 0.25);
+      --indigo: #6366f1;
+      --indigo-glow: rgba(99, 102, 241, 0.25);
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --cyan: #06b6d4;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --font-main: 'Plus Jakarta Sans', -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-main);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .ambient-glow {
+      position: fixed;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100vw;
+      max-width: 1200px;
+      height: 500px;
+      background: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.14) 0%, rgba(16, 185, 129, 0.08) 40%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 0 24px;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Header */
+    header {
+      padding: 24px 0;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      backdrop-filter: blur(12px);
+    }
+
+    .brand {
+      font-weight: 800;
+      font-size: 1.15rem;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+    }
+
+    .brand-badge {
+      background: linear-gradient(135deg, var(--accent) 0%, #059669 100%);
+      color: #fff;
+      font-size: 0.7rem;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .github-btn {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: rgba(255, 255, 255, 0.04);
+      transition: all 0.2s;
+    }
+
+    .github-btn:hover {
+      color: #fff;
+      border-color: var(--card-border-hover);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 48px;
+      text-align: center;
+    }
+
+    .hero-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 100px;
+      color: var(--accent);
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-bottom: 20px;
+    }
+
+    .hero-pill span {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    .hero-title {
+      font-size: clamp(2.2rem, 4.5vw, 3.2rem);
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      margin-bottom: 16px;
+      line-height: 1.15;
+    }
+
+    .gradient-text {
+      background: linear-gradient(135deg, #ffffff 40%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero-subtitle {
+      font-size: 1.1rem;
+      color: var(--text-muted);
+      max-width: 680px;
+      margin: 0 auto 36px;
+    }
+
+    /* Section Styles */
+    .section-header {
+      margin-bottom: 24px;
+    }
+
+    .section-tag {
+      color: var(--indigo);
+      font-size: 0.75rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 6px;
+    }
+
+    .section-title {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: #fff;
+      letter-spacing: -0.02em;
+    }
+
+    /* ───────── FEATURE 1: 24-HOUR VISUAL DAILY TIMELINE ───────── */
+    .timeline-wrap {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 32px 28px;
+      margin-bottom: 56px;
+      position: relative;
+    }
+
+    .timeline {
+      position: relative;
+      margin-top: 24px;
+      padding-left: 20px;
+    }
+
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 7px;
+      top: 10px;
+      bottom: 10px;
+      width: 2px;
+      background: linear-gradient(to bottom, var(--indigo), var(--accent), var(--cyan));
+      opacity: 0.4;
+    }
+
+    .timeline-item {
+      position: relative;
+      margin-bottom: 28px;
+      padding-left: 24px;
+    }
+
+    .timeline-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .timeline-dot {
+      position: absolute;
+      left: -20px;
+      top: 4px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #0f172a;
+      border: 2px solid var(--indigo);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .timeline-dot.green { border-color: var(--accent); }
+    .timeline-dot.cyan { border-color: var(--cyan); }
+
+    .timeline-time {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #a5b4fc;
+      margin-bottom: 4px;
+    }
+
+    .timeline-title {
+      font-size: 1rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+
+    .timeline-desc {
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    /* ───────── FEATURE 2: INTERACTIVE DECISION MATRIX ───────── */
+    .matrix-wrap {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 32px 28px;
+      margin-bottom: 56px;
+    }
+
+    .matrix-selector {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    @media (max-width: 640px) {
+      .matrix-selector { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .matrix-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--card-border);
+      padding: 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      color: #cbd5e1;
+      font-family: var(--font-main);
+      font-weight: 700;
+      font-size: 0.9rem;
+      text-align: center;
+      transition: all 0.2s;
+    }
+
+    .matrix-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .matrix-btn.active-buy {
+      background: rgba(16, 185, 129, 0.15);
+      border-color: var(--accent);
+      color: #34d399;
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+
+    .matrix-btn.active-hold {
+      background: rgba(245, 158, 11, 0.15);
+      border-color: var(--amber);
+      color: #fbbf24;
+    }
+
+    .matrix-btn.active-wait {
+      background: rgba(99, 102, 241, 0.15);
+      border-color: var(--indigo);
+      color: #a5b4fc;
+    }
+
+    .matrix-btn.active-sell {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: var(--rose);
+      color: #fb7185;
+    }
+
+    .matrix-card {
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      background: rgba(10, 15, 26, 0.8);
+    }
+
+    .rule-pill-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .rule-pill {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+
+    /* Email Preview */
+    .email-card {
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 56px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+    }
+
+    .email-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+
+    .email-item {
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 12px;
+      font-size: 0.88rem;
+    }
+
+    /* Quick Setup Box */
+    .setup-box {
+      background: #090e1a;
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      margin-bottom: 56px;
+    }
+
+    .setup-box span { color: #64748b; }
+
+    footer {
+      border-top: 1px solid var(--card-border);
+      padding: 36px 0;
+      text-align: center;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+  </style>
 </head>
 <body>
 
-<!-- ═══════════════════════ HERO ═══════════════════════ -->
-<section class="hero">
-  <div class="hero-grid"></div>
-  <div class="hero-glow"></div>
+  <div class="ambient-glow"></div>
 
-  <div class="badge-row">
-    <span class="badge badge-green">Node.js</span>
-    <span class="badge badge-blue">Gemini AI</span>
-    <span class="badge badge-red">Yahoo Finance</span>
-    <span class="badge badge-green">Google Sheets</span>
-    <span class="badge badge-blue">Render · Free Tier</span>
-    <span class="badge badge-red">Cloudflare Workers</span>
-  </div>
+  <div class="container">
+    <!-- Header -->
+    <header>
+      <a href="#" class="brand">
+        <span>⚡ Stock Intelligence</span>
+        <span class="brand-badge">Daily Bot</span>
+      </a>
+      <a href="https://github.com/SreeharshaMansani/stock-intelligence" target="_blank" class="github-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+        GitHub Repository
+      </a>
+    </header>
 
-  <h1 class="hero-title">
-    Daily Stock<br>
-    <span class="accent">Intelligence</span><br>
-    <span class="dim">Report</span>
-  </h1>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-pill">
+        <span></span> Weekday Morning Automation
+      </div>
+      <h1 class="hero-title">
+        <span class="gradient-text">Autonomous Market Intelligence Briefing</span>
+      </h1>
+      <p class="hero-subtitle">
+        A personal Node.js bot that wakes at 7:00 AM IST, collects market technicals and 15-point fundamentals, runs mathematical quality checks, and delivers a clean decision brief to my inbox before market open.
+      </p>
+    </section>
 
-  <p class="hero-sub">
-    A fully automated pipeline that fetches news, prices, and macro context every weekday morning — then emails you a concise AI-generated research note.
-  </p>
+    <!-- ───────── 1. VISUAL DAILY TIMELINE ───────── -->
+    <section>
+      <div class="section-header">
+        <div class="section-tag">Automation Schedule</div>
+        <h2 class="section-title">🕒 24-Hour Pipeline Execution Journey</h2>
+      </div>
 
-  <div class="hero-stats">
-    <div class="stat">
-      <span class="stat-num">8</span>
-      <span class="stat-label">Pipeline Phases</span>
-    </div>
-    <div class="stat">
-      <span class="stat-num">4</span>
-      <span class="stat-label">Signal Types</span>
-    </div>
-    <div class="stat">
-      <span class="stat-num">0₹</span>
-      <span class="stat-label">Cloud Cost</span>
-    </div>
-    <div class="stat">
-      <span class="stat-num">7AM</span>
-      <span class="stat-label">Daily Delivery</span>
-    </div>
-  </div>
+      <div class="timeline-wrap">
+        <div class="timeline">
+          <!-- Step 1 -->
+          <div class="timeline-item">
+            <div class="timeline-dot"></div>
+            <div class="timeline-time">07:00 AM IST · CRON TRIGGER</div>
+            <div class="timeline-title">Cloudflare Worker Wakes Container</div>
+            <div class="timeline-desc">A scheduled Cloudflare Worker executes a secure HTTP GET request to wake the sleeping Render web service container via <code>/api/cron-trigger</code>.</div>
+          </div>
 
-  <div class="scroll-hint">
-    <span>scroll</span>
-    <div class="scroll-line"></div>
-  </div>
-</section>
+          <!-- Step 2 -->
+          <div class="timeline-item">
+            <div class="timeline-dot"></div>
+            <div class="timeline-time">07:01 AM IST · PARALLEL HARVEST</div>
+            <div class="timeline-title">Data Ingestion (Yahoo, Google RSS, Screener)</div>
+            <div class="timeline-desc">Fetches 8 watchlist stocks in parallel. Single consolidated Yahoo v8/v10 request per ticker, 48h Google News RSS headlines, and Screener.in promoter & pledge holding.</div>
+          </div>
 
-<hr class="divider">
+          <!-- Step 3 -->
+          <div class="timeline-item">
+            <div class="timeline-dot cyan"></div>
+            <div class="timeline-time">07:02 AM IST · DETERMINISTIC PROCESSING</div>
+            <div class="timeline-title">Normalization & Quality Gate</div>
+            <div class="timeline-desc">Normalizes data (missing metrics set to <code>null</code>), deduplicates news across tickers, calculates returns (1D, 5D, 52W High distance), and assigns quality gates (PASS / PARTIAL).</div>
+          </div>
 
-<!-- ═══════════════════════ HOW IT WORKS ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Pipeline</div>
-  <h2 class="section-title">How it works</h2>
-  <p class="section-body">Eight sequential phases run every weekday morning. Each phase feeds into the next — from raw RSS feeds and Yahoo Finance prices to a fully rendered HTML email in your inbox.</p>
-
-  <div class="pipeline-wrap">
-    <div class="pipeline">
-
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 01</div>
-          <div class="step-name">Build Stock Universe</div>
-          <div class="step-desc">Reads your watchlist and sector exposure mappings from two tabs of a Google Sheet via the Sheets API.</div>
-          <div class="step-tags"><span class="step-tag">Google Sheets API</span><span class="step-tag">Service Account</span></div>
+          <!-- Step 4 -->
+          <div class="timeline-item">
+            <div class="timeline-dot green"></div>
+            <div class="timeline-time">07:03 AM IST · SYNTHESIS & DISPATCH</div>
+            <div class="timeline-title">Gemini Synthesis & Email Inbox Delivery</div>
+            <div class="timeline-desc">Generates concise 4-line action tags (BUY / HOLD / WAIT / SELL) per stock, archives run snapshot into MongoDB Atlas, and dispatches the HTML brief via Resend.</div>
+          </div>
         </div>
       </div>
+    </section>
 
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 02</div>
-          <div class="step-name">Fetch Macro Context</div>
-          <div class="step-desc">Pulls Nifty 50, Sensex, S&P 500, Nasdaq, Brent Crude, Gold, USD/INR, and US 10Y yield from Yahoo Finance. Also fetches India-focused macro headlines from Google News RSS.</div>
-          <div class="step-tags"><span class="step-tag">Yahoo Finance</span><span class="step-tag">Google News RSS</span></div>
+    <!-- ───────── 2. INTERACTIVE DECISION MATRIX ───────── -->
+    <section>
+      <div class="section-header">
+        <div class="section-tag">AI Reasoning Framework</div>
+        <h2 class="section-title">🧠 How the LLM Generates Decision Signals</h2>
+        <p style="color:var(--text-muted); font-size:0.95rem; margin-top:8px;">
+          The bot feeds deterministic metrics, prices, and news as <strong>baseline inputs</strong> into the LLM. The AI evaluates these inputs alongside company dynamics, exposure themes, and macro trends to synthesize the final directional signal:
+        </p>
+      </div>
+
+      <div class="matrix-wrap">
+        <!-- Buttons -->
+        <div class="matrix-selector">
+          <button class="matrix-btn active-buy" onclick="showRule('BUY', this)">🟢 BUY Synthesis</button>
+          <button class="matrix-btn" onclick="showRule('HOLD', this)">🟡 HOLD Synthesis</button>
+          <button class="matrix-btn" onclick="showRule('WAIT', this)">🔵 WAIT Synthesis</button>
+          <button class="matrix-btn" onclick="showRule('SELL', this)">🔴 SELL Synthesis</button>
+        </div>
+
+        <!-- Dynamic Rule Card -->
+        <div class="matrix-card" id="matrixCard">
+          <h3 id="ruleTitle" style="color:#34d399; font-size:1.1rem; margin-bottom:8px;">BUY Synthesis Thesis</h3>
+          <p id="ruleDesc" style="color:var(--text-muted); font-size:0.9rem;">
+            The LLM synthesizes sound fundamental baseline inputs (positive ROE, stable debt, robust operating cash flows) with constructive price momentum and clear company/sector tailwinds.
+          </p>
+          <div class="rule-pill-list" id="rulePills">
+            <span class="rule-pill">Input: ROE & Cash Flow Trajectory</span>
+            <span class="rule-pill">Input: Constructive Price Action</span>
+            <span class="rule-pill">LLM Evaluation: Sector Tailwinds</span>
+            <span class="rule-pill">Quality Check: PASS</span>
+          </div>
         </div>
       </div>
+    </section>
 
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 03</div>
-          <div class="step-name">Build Exposure Map</div>
-          <div class="step-desc">Fetches news for every sector / thematic exposure term linked to your stocks — commodities, regulators, peers, currencies — in parallel batches.</div>
-          <div class="step-tags"><span class="step-tag">Google News RSS</span><span class="step-tag">Batch Fetching</span></div>
+    <!-- ───────── 3. EMAIL BRIEFING SAMPLE ───────── -->
+    <section>
+      <div class="section-header">
+        <div class="section-tag">Final Delivery</div>
+        <h2 class="section-title">📫 Delivered Email Sample</h2>
+      </div>
+
+      <div class="email-card">
+        <div class="email-top">
+          <div>
+            <strong style="font-size:1rem; color:#0f172a;">Stock Intelligence Briefing</strong>
+            <div style="font-size:0.75rem; color:#64748b;">Delivered 7:00 AM IST · Personal Daily Feed</div>
+          </div>
+          <span style="font-size:0.75rem; background:#ecfdf5; color:#047857; font-weight:700; padding:4px 8px; border-radius:6px;">Inbox Ready</span>
+        </div>
+
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; font-size:0.85rem; color:#166534; margin-bottom:14px;">
+          <strong>MARKET SUMMARY:</strong> Nifty consolidating near key moving averages. Metal stocks gain on rising global commodity demand while thermal power tracks steady baseline output.
+        </div>
+
+        <!-- Stock 1 -->
+        <div class="email-item">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800;">
+            <span>VEDL.NS — ₹268.90 (+2.10%)</span>
+            <span style="background:#ecfdf5; color:#047857; padding:2px 8px; border-radius:4px; font-size:0.75rem;">BUY</span>
+          </div>
+          <div style="font-size:0.78rem; color:#64748b; font-style:italic; margin-top:4px;">
+            Vedanta announces ₹30,000 Cr capex roadmap for aluminium and zinc capacity expansion
+          </div>
+          <div style="font-size:0.83rem; color:#1e293b; margin-top:6px;">
+            → Strong operating cash flows (1.42x Net Income) and positive metals cycle support upside thesis.
+          </div>
+          <div style="font-size:0.75rem; color:#2563eb; margin-top:6px; font-weight:600;">
+            ⚡ Catalyst: Q2 Board Meeting on Oct 14
+          </div>
+        </div>
+
+        <!-- Stock 2 -->
+        <div class="email-item" style="border-left-color: #f59e0b;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800;">
+            <span>JPPOWER.NS — ₹16.38 (+0.45%)</span>
+            <span style="background:#fffbeb; color:#b45309; padding:2px 8px; border-radius:4px; font-size:0.75rem;">HOLD</span>
+          </div>
+          <div style="font-size:0.83rem; color:#1e293b; margin-top:6px;">
+            → Stable generation volumes, but price is consolidating near recent technical resistance. Maintain current allocation.
+          </div>
         </div>
       </div>
+    </section>
 
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 04</div>
-          <div class="step-name">Per-Stock Processing</div>
-          <div class="step-desc">For each stock: fetch RSS news → filter by alias &amp; date → deduplicate → score sentiment → build summary bundle → run T5 summariser → fetch Yahoo price data. All in parallel.</div>
-          <div class="step-tags"><span class="step-tag">Google News</span><span class="step-tag">T5 Summariser</span><span class="step-tag">Yahoo Finance</span><span class="step-tag">SQLite</span></div>
-        </div>
+    <!-- ───────── 4. QUICK RUN ───────── -->
+    <section>
+      <div class="section-header">
+        <div class="section-tag">CLI Commands</div>
+        <h2 class="section-title">⚡ Quick Execution</h2>
       </div>
 
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 05</div>
-          <div class="step-name">Read Recent Rows</div>
-          <div class="step-desc">Queries SQLite for the last 1–3 days of stock data (3 days on Mondays to cover the weekend gap).</div>
-          <div class="step-tags"><span class="step-tag">SQLite</span><span class="step-tag">better-sqlite3</span></div>
-        </div>
+      <div class="setup-box">
+        <span># 1. Run pipeline in dry-run mode (tests data ingestion & LLM without emailing)</span><br>
+        npm run dry-run<br><br>
+        <span># 2. Run immediate one-shot execution with Resend email delivery</span><br>
+        npm run run-now
       </div>
+    </section>
 
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 06</div>
-          <div class="step-name">Build Gemini Prompt</div>
-          <div class="step-desc">Assembles all stock data, macro context, and exposure news into a structured prompt with strict output format rules. Falls back to a degraded prompt if the sheet or data pipeline fails.</div>
-          <div class="step-tags"><span class="step-tag">Prompt Engineering</span></div>
-        </div>
-      </div>
-
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 07</div>
-          <div class="step-name">Generate with Gemini</div>
-          <div class="step-desc">Calls Gemini via Google AI Studio (API key) or Vertex AI (service account). Gracefully alerts and displays macro context on failure.</div>
-          <div class="step-tags"><span class="step-tag">Gemini 2.5 Flash</span><span class="step-tag">Vertex AI</span><span class="step-tag">Error Handling</span></div>
-        </div>
-      </div>
-
-      <div class="pipeline-step">
-        <div class="step-spine"><div class="step-dot"></div><div class="step-line"></div></div>
-        <div class="step-card">
-          <div class="step-num">PHASE 08</div>
-          <div class="step-name">Render HTML &amp; Send Email</div>
-          <div class="step-desc">Converts the Markdown report to a styled HTML email. Archives it locally. Sends via Resend HTTP API (port 443, no SMTP blocks).</div>
-          <div class="step-tags"><span class="step-tag">HTML Template</span><span class="step-tag">Resend API</span><span class="step-tag">Local Archive</span></div>
-        </div>
-      </div>
-
-    </div>
-  </div>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ ARCHITECTURE ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Architecture</div>
-  <h2 class="section-title">Zero-cost cloud setup</h2>
-  <p class="section-body">Five free services wire together to deliver your report every morning — no credit card needed for any of them.</p>
-
-  <div class="arch-diagram">
-    <div class="arch-grid">
-      <div class="arch-node">
-        <span class="arch-node-icon">⚡</span>
-        <div class="arch-node-name">Cloudflare Worker</div>
-        <div class="arch-node-sub">7:00, 7:10, 7:20 AM IST<br>Mon – Fri · 3 retries</div>
-      </div>
-      <div class="arch-arrow">
-        <div class="arch-arrow-line"></div>
-        <div class="arch-label">HTTP GET</div>
-      </div>
-      <div class="arch-node">
-        <span class="arch-node-icon">🖥</span>
-        <div class="arch-node-name">Render.com</div>
-        <div class="arch-node-sub">Free Web Service<br>dashboard-server.js</div>
-      </div>
-      <div class="arch-arrow">
-        <div class="arch-arrow-line"></div>
-        <div class="arch-label">Spawns</div>
-      </div>
-      <div class="arch-node">
-        <span class="arch-node-icon">📊</span>
-        <div class="arch-node-name">Pipeline</div>
-        <div class="arch-node-sub">index.js --now<br>Full 8-phase run</div>
-      </div>
-    </div>
-
-    <div style="display:grid; grid-template-columns: repeat(4,1fr); gap:12px; margin-top:24px;">
-      <div class="arch-node">
-        <span class="arch-node-icon" style="font-size:22px">📋</span>
-        <div class="arch-node-name" style="font-size:12px">Google Sheets</div>
-        <div class="arch-node-sub">Watchlist Config</div>
-      </div>
-      <div class="arch-node">
-        <span class="arch-node-icon" style="font-size:22px">📰</span>
-        <div class="arch-node-name" style="font-size:12px">Google News RSS</div>
-        <div class="arch-node-sub">Stock + Macro News</div>
-      </div>
-      <div class="arch-node">
-        <span class="arch-node-icon" style="font-size:22px">🤖</span>
-        <div class="arch-node-name" style="font-size:12px">Gemini API</div>
-        <div class="arch-node-sub">AI Report Generation</div>
-      </div>
-      <div class="arch-node">
-        <span class="arch-node-icon" style="font-size:22px">✉️</span>
-        <div class="arch-node-name" style="font-size:12px">Resend</div>
-        <div class="arch-node-sub">Email Delivery</div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ SIGNAL TYPES ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Output</div>
-  <h2 class="section-title">Four signal types</h2>
-  <p class="section-body">Every stock in your report gets one of these directional signals, determined by a rule-based rubric applied to sentiment score, price momentum, and distance from the 52-week high.</p>
-
-  <div class="signals">
-    <div class="signal sig-buy">
-      <div class="signal-name">BUY</div>
-      <div class="signal-desc">Positive sentiment AND price not significantly down AND &gt;5% below 52w high</div>
-    </div>
-    <div class="signal sig-hold">
-      <div class="signal-name">HOLD</div>
-      <div class="signal-desc">Neutral/positive sentiment AND price near 52w high — keep positions, no new entry</div>
-    </div>
-    <div class="signal sig-wait">
-      <div class="signal-name">WAIT</div>
-      <div class="signal-desc">Insufficient news, mixed signals, or price data unavailable</div>
-    </div>
-    <div class="signal sig-sell">
-      <div class="signal-name">SELL</div>
-      <div class="signal-desc">Negative sentiment AND price showing weakness</div>
-    </div>
-  </div>
-</section>
-
-
-<!-- ═══════════════════════ SETUP ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Prerequisites</div>
-  <h2 class="section-title">Get your credentials</h2>
-  <p class="section-body">You need four free accounts. None of them require a credit card.</p>
-
-  <div class="setup-grid">
-    <div class="setup-card c1">
-      <div class="setup-num">01 / GOOGLE SHEETS</div>
-      <div class="setup-title">Service Account</div>
-      <div class="setup-desc">Gives the pipeline read-only access to your watchlist sheet.</div>
-      <ul class="setup-steps">
-        <li>Create a GCP project, enable Sheets API</li>
-        <li>Create a service account → download JSON key</li>
-        <li>Rename to <code style="font-size:11px;color:var(--accent)">google-service-account.json</code></li>
-        <li>Share your sheet with the service account email as Viewer</li>
-      </ul>
-    </div>
-    <div class="setup-card c2">
-      <div class="setup-num">02 / GEMINI</div>
-      <div class="setup-title">AI Studio Key</div>
-      <div class="setup-desc">Free-tier API key for Gemini 2.5 Flash report generation.</div>
-      <ul class="setup-steps">
-        <li>Go to aistudio.google.com</li>
-        <li>Click <em>Create API Key</em></li>
-        <li>Copy the <code style="font-size:11px;color:var(--accent)">AIzaSy…</code> key</li>
-      </ul>
-    </div>
-    <div class="setup-card c3">
-      <div class="setup-num">03 / RESEND</div>
-      <div class="setup-title">Email API Key</div>
-      <div class="setup-desc">Sends your HTML report via HTTPS (no SMTP port blocks).</div>
-      <ul class="setup-steps">
-        <li>Sign up at resend.com</li>
-        <li>Create API key with Sending access</li>
-        <li>Free tier: 3,000 emails/month</li>
-      </ul>
-    </div>
-    <div class="setup-card c4">
-      <div class="setup-num">04 / GOOGLE SHEET</div>
-      <div class="setup-title">Watchlist Sheet</div>
-      <div class="setup-desc">Two tabs define everything the pipeline tracks.</div>
-      <ul class="setup-steps">
-        <li><strong style="color:var(--text)">Stocks</strong> tab: ticker, query, aliases, sector_summary</li>
-        <li><strong style="color:var(--text)">exposure</strong> tab: ticker, exposure_term pairs</li>
-        <li>Copy the Spreadsheet ID from the URL</li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ ENV VARS ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Configuration</div>
-  <h2 class="section-title">Environment variables</h2>
-  <p class="section-body">Create a <code style="color:var(--accent);font-family:var(--mono);font-size:13px">.env</code> file in the project root. The file is git-ignored — never commit it.</p>
-
-  <table class="env-table">
-    <thead>
-      <tr>
-        <th>Variable</th>
-        <th>Description</th>
-        <th>Example</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr><td class="env-key">GEMINI_API_KEY</td><td class="env-desc">Google AI Studio API key</td><td class="env-example">AIzaSy…</td></tr>
-      <tr><td class="env-key">GEMINI_MODEL</td><td class="env-desc">Model to use</td><td class="env-example">gemini-2.5-flash</td></tr>
-      <tr><td class="env-key">RESEND_API_KEY</td><td class="env-desc">Resend HTTP API key</td><td class="env-example">re_…</td></tr>
-      <tr><td class="env-key">REPORT_TO</td><td class="env-desc">Recipient email address</td><td class="env-example">you@example.com</td></tr>
-      <tr><td class="env-key">SPREADSHEET_ID</td><td class="env-desc">Google Sheet ID from URL</td><td class="env-example">1DnVND…</td></tr>
-      <tr><td class="env-key">STOCKS_SHEET_NAME</td><td class="env-desc">Tab name for stocks</td><td class="env-example">Stocks</td></tr>
-      <tr><td class="env-key">EXPOSURES_SHEET_NAME</td><td class="env-desc">Tab name for exposure terms</td><td class="env-example">exposure</td></tr>
-      <tr><td class="env-key">T5_BASE_URL</td><td class="env-desc">Hugging Face Gradio endpoint</td><td class="env-example">https://…hf.space/…</td></tr>
-      <tr><td class="env-key">T5_WAIT_SECONDS</td><td class="env-desc">Wait time for Gradio response</td><td class="env-example">20</td></tr>
-      <tr><td class="env-key">DB_PATH</td><td class="env-desc">Path to SQLite database</td><td class="env-example">./data/stock_reports.db</td></tr>
-      <tr><td class="env-key">CRON_SCHEDULE</td><td class="env-desc">Cron expression for local scheduler</td><td class="env-example">30 1 * * 1-5</td></tr>
-      <tr><td class="env-key">TIMEZONE</td><td class="env-desc">Timezone for date rendering</td><td class="env-example">Asia/Kolkata</td></tr>
-    </tbody>
-  </table>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ LOCAL RUN ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Local Development</div>
-  <h2 class="section-title">Run it locally</h2>
-
-  <div class="code-block">
-    <div class="code-header">
-      <div class="code-dots"><div class="code-dot"></div><div class="code-dot"></div><div class="code-dot"></div></div>
-      <span class="code-filename">terminal</span>
-    </div>
-    <div class="code-body">
-      <span class="cmt"># Install dependencies</span><br>
-      <span class="cmd">npm install</span><br><br>
-      <span class="cmt"># Dry-run: full pipeline, no email sent</span><br>
-      <span class="cmd">node index.js</span> <span class="flag">--now --dry-run</span><br><br>
-      <span class="cmt"># Full run: pipeline + email dispatch</span><br>
-      <span class="cmd">node index.js</span> <span class="flag">--now</span><br><br>
-      <span class="cmt"># Start dashboard server + built-in scheduler</span><br>
-      <span class="cmd">npm run dashboard</span>
-    </div>
+    <!-- Footer -->
+    <footer>
+      <p>Stock Intelligence Bot · Built with Node.js, MongoDB Atlas, Yahoo Finance, and Gemini AI.</p>
+    </footer>
   </div>
 
-  <div class="note">
-    <span class="note-icon">⚠️</span>
-    <span>The dry-run flag skips email dispatch and saves the HTML report to <code style="font-family:var(--mono);color:var(--accent2)">./reports/</code> instead. Open it in a browser to preview exactly what would have been sent.</span>
-  </div>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ CLOUD DEPLOY ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Deployment</div>
-  <h2 class="section-title">Deploy for free in 6 steps</h2>
-
-  <div class="cloud-steps">
-    <div class="cloud-step">
-      <div class="cloud-step-num">01</div>
-      <div class="cloud-step-name">Push to GitHub</div>
-      <div class="cloud-step-desc">Create a <strong>private</strong> repo. The <code>.gitignore</code> ensures secrets never leave your machine.</div>
-    </div>
-    <div class="cloud-step">
-      <div class="cloud-step-num">02</div>
-      <div class="cloud-step-name">Create Render Service</div>
-      <div class="cloud-step-desc">New → Web Service → connect your repo. Build: <code>npm install</code>. Start: <code>npm run dashboard</code>. Instance: Free.</div>
-      <a class="cloud-link" href="https://render.com" target="_blank">render.com →</a>
-    </div>
-    <div class="cloud-step">
-      <div class="cloud-step-num">03</div>
-      <div class="cloud-step-name">Add Env Vars</div>
-      <div class="cloud-step-desc">Add every key from the table above under Environment Variables in the Render dashboard.</div>
-    </div>
-    <div class="cloud-step">
-      <div class="cloud-step-num">04</div>
-      <div class="cloud-step-name">Upload Secret File</div>
-      <div class="cloud-step-desc">Under Secret Files, add <code>google-service-account.json</code> and paste your service account key JSON.</div>
-    </div>
-    <div class="cloud-step">
-      <div class="cloud-step-num">05</div>
-      <div class="cloud-step-name">Deploy</div>
-      <div class="cloud-step-desc">Click Create Web Service. Render builds and deploys automatically. Note your <code>.onrender.com</code> URL.</div>
-    </div>
-    <div class="cloud-step">
-      <div class="cloud-step-num">06</div>
-      <div class="cloud-step-name">Schedule with Cloudflare Worker</div>
-      <div class="cloud-step-desc">Create a free Cloudflare Worker using <code>cloudflare-worker/worker.js</code>. Add 3 cron triggers (7:00, 7:10, 7:20 AM IST Mon–Fri) to reliably wake Render.</div>
-      <a class="cloud-link" href="https://dash.cloudflare.com" target="_blank">Cloudflare Dashboard →</a>
-    </div>
-  </div>
-
-  <div class="note">
-    <span class="note-icon">💾</span>
-    <span>Render's free tier has an ephemeral filesystem — the SQLite DB and report archives reset on redeploy. This doesn't affect daily delivery. For permanent history, point <code style="font-family:var(--mono);color:var(--accent2)">src/db.js</code> at a free Supabase PostgreSQL database instead.</span>
-  </div>
-</section>
-
-<hr class="divider">
-
-<!-- ═══════════════════════ FILE STRUCTURE ═══════════════════════ -->
-<section class="section reveal">
-  <div class="section-label">Codebase</div>
-  <h2 class="section-title">File structure</h2>
-
-  <div class="tree">
-    <div><span class="tree-dir">stock-intelligence/</span></div>
-    <div class="indent"><span class="tree-key">index.js</span> <span class="tree-dim">— Pipeline orchestrator (phases 1–8)</span></div>
-    <div class="indent"><span class="tree-key">dashboard-server.js</span> <span class="tree-dim">— HTTP server + /api/cron-trigger route</span></div>
-    <div class="indent"><span class="tree-file">package.json</span></div>
-    <div class="indent"><span class="tree-file">.env</span> <span class="tree-dim">— Your secrets (git-ignored)</span></div>
-    <div class="indent"><span class="tree-file">google-service-account.json</span> <span class="tree-dim">— Sheets key (git-ignored)</span></div>
-    <div class="indent"><span class="tree-dir">cloudflare-worker/</span></div>
-    <div class="indent2"><span class="tree-key">worker.js</span> <span class="tree-dim">— Cloudflare Worker scheduler (3 cron triggers, Mon–Fri)</span></div>
-    <div class="indent"><span class="tree-dir">src/</span></div>
-    <div class="indent2"><span class="tree-key">sheets.js</span>   <span class="tree-dim">— Reads Stocks + exposure tabs via Sheets API</span></div>
-    <div class="indent2"><span class="tree-key">macro.js</span>    <span class="tree-dim">— Yahoo Finance macro data + Google News RSS</span></div>
-    <div class="indent2"><span class="tree-key">exposure.js</span> <span class="tree-dim">— Theme/sector exposure news map</span></div>
-    <div class="indent2"><span class="tree-key">stock.js</span>    <span class="tree-dim">— Per-stock news, sentiment, T5, price data</span></div>
-    <div class="indent2"><span class="tree-key">gemini.js</span>   <span class="tree-dim">— Prompt builder, Gemini API, HTML renderer</span></div>
-    <div class="indent2"><span class="tree-key">email.js</span>    <span class="tree-dim">— Resend HTTP email client</span></div>
-    <div class="indent2"><span class="tree-key">db.js</span>       <span class="tree-dim">— SQLite wrapper, headline dedup, row cache</span></div>
-    <div class="indent"><span class="tree-dir">data/</span></div>
-    <div class="indent2"><span class="tree-file">stock_reports.db</span> <span class="tree-dim">— Auto-created SQLite cache</span></div>
-    <div class="indent"><span class="tree-dir">reports/</span></div>
-    <div class="indent2"><span class="tree-file">report_YYYY-MM-DD.html</span> <span class="tree-dim">— Archived HTML reports</span></div>
-    <div class="indent2"><span class="tree-file">report_YYYY-MM-DD.json</span> <span class="tree-dim">— Archived JSON reports</span></div>
-  </div>
-</section>
-
-<!-- ═══════════════════════ FOOTER ═══════════════════════ -->
-<footer>
-  <div style="margin-bottom:12px; font-size:20px">📊</div>
-  Built with <strong>Node.js · Gemini AI · Yahoo Finance · Google Sheets · Resend</strong><br>
-  <span style="font-size:11px; opacity:0.5; margin-top:8px; display:block">Not financial advice · For personal research use only</span>
-</footer>
-
-<script>
-  // Scroll reveal
-  const reveals = document.querySelectorAll('.reveal');
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        e.target.classList.add('visible');
-        io.unobserve(e.target);
+  <script>
+    const rulesData = {
+      BUY: {
+        title: 'BUY Synthesis Thesis',
+        color: '#34d399',
+        activeClass: 'active-buy',
+        desc: 'The LLM synthesizes sound fundamental baseline inputs (positive ROE, stable debt, robust operating cash flows) with constructive price momentum and clear company/sector tailwinds.',
+        pills: ['Input: ROE & Cash Flow Trajectory', 'Input: Constructive Price Action', 'LLM Evaluation: Sector Tailwinds', 'Quality Check: PASS']
+      },
+      HOLD: {
+        title: 'HOLD Synthesis Thesis',
+        color: '#fbbf24',
+        activeClass: 'active-hold',
+        desc: 'The LLM recognizes a fundamentally solid company, but identifies that the price is extended near 52-week highs or in a consolidation phase without a near-term catalyst for fresh entry.',
+        pills: ['Input: Sound Financial Health', 'Input: Price Extended / Consolidating', 'LLM Evaluation: No Immediate Catalyst', 'Action: Maintain Existing Position']
+      },
+      WAIT: {
+        title: 'WAIT Synthesis Thesis',
+        color: '#a5b4fc',
+        activeClass: 'active-wait',
+        desc: 'Enforced by the quality gate when price feeds are missing, or determined by the LLM when there are mixed signals, high debt headwinds, or lack of company news (<2 articles).',
+        pills: ['Quality Gate: PARTIAL / Price Missing', 'Input: Insufficient News Articles', 'LLM Evaluation: Conflicting Signals', 'Action: Defer Entry']
+      },
+      SELL: {
+        title: 'SELL Synthesis Thesis',
+        color: '#fb7185',
+        activeClass: 'active-sell',
+        desc: 'The LLM combines deteriorating fundamental inputs (promoter pledging, heavy debt burden, earnings contraction) with negative news sentiment or breakdown in market trend.',
+        pills: ['Input: Promoter Pledging & Debt Load', 'Input: Negative News Sentiment', 'LLM Evaluation: Structural Headwinds', 'Action: Reduce / Exit']
       }
-    });
-  }, { threshold: 0.1 });
-  reveals.forEach(el => io.observe(el));
+    };
 
-  // Stagger pipeline steps
-  document.querySelectorAll('.pipeline-step').forEach((el, i) => {
-    el.style.opacity = '0';
-    el.style.transform = 'translateX(-16px)';
-    el.style.transition = `opacity 0.5s ${i * 0.08}s ease, transform 0.5s ${i * 0.08}s ease`;
-  });
+    function showRule(action, btn) {
+      document.querySelectorAll('.matrix-btn').forEach(b => {
+        b.className = 'matrix-btn';
+      });
 
-  const pipelineObs = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        document.querySelectorAll('.pipeline-step').forEach(el => {
-          el.style.opacity = '1';
-          el.style.transform = 'translateX(0)';
-        });
-        pipelineObs.disconnect();
-      }
-    });
-  }, { threshold: 0.1 });
+      const data = rulesData[action];
+      btn.className = `matrix-btn ${data.activeClass}`;
 
-  const pipelineEl = document.querySelector('.pipeline-wrap');
-  if (pipelineEl) pipelineObs.observe(pipelineEl);
+      document.getElementById('ruleTitle').innerText = data.title;
+      document.getElementById('ruleTitle').style.color = data.color;
+      document.getElementById('ruleDesc').innerText = data.desc;
 
-  // Animated counter for hero stats
-  function animateCount(el, target, suffix = '') {
-    let start = 0;
-    const dur = 1200;
-    const startTime = performance.now();
-    function step(now) {
-      const progress = Math.min((now - startTime) / dur, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const val = Math.floor(eased * target);
-      el.textContent = val + suffix;
-      if (progress < 1) requestAnimationFrame(step);
+      const pillsContainer = document.getElementById('rulePills');
+      pillsContainer.innerHTML = data.pills.map(p => `<span class="rule-pill">${p}</span>`).join('');
     }
-    requestAnimationFrame(step);
-  }
-
-  const statsObs = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        animateCount(document.querySelectorAll('.stat-num')[0], 8, '');
-        animateCount(document.querySelectorAll('.stat-num')[1], 4, '');
-        statsObs.disconnect();
-      }
-    });
-  }, { threshold: 0.5 });
-
-  const statsEl = document.querySelector('.hero-stats');
-  if (statsEl) statsObs.observe(statsEl);
-</script>
+  </script>
 
 </body>
 </html>

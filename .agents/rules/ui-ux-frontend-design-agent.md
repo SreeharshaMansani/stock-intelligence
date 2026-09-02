@@ -1,3 +1,7 @@
+---
+trigger: manual
+---
+
 # UI/UX & Frontend Design Agent Rules
 
 When performing UI/UX design, frontend development, or layout polishing:
