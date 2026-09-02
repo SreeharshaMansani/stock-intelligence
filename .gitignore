@@ -7,7 +7,6 @@ package-lock.json
 
 # ─── Secrets and Local Credentials (CRITICAL) ─────────────────
 .env
-google-service-account.json
 
 # ─── Database and Cache Files ─────────────────────────────────
 data/*.db

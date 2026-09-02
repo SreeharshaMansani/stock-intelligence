@@ -1,0 +1,53 @@
+name: Manual Trigger — Stock Intelligence
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force execution even if already ran today (force=true)'
+        required: false
+        default: 'true'
+        type: boolean
+
+jobs:
+  trigger:
+    name: Wake & Trigger Render Pipeline
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake up Render Web Service (Cold-Start Handler)
+        run: |
+          echo "Sending wake-up ping to /wake..."
+          for i in {1..10}; do
+            echo "Wake attempt $i..."
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "https://stock-intelligence-yjsf.onrender.com/wake")
+            echo "HTTP Status: $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "Render service is awake!"
+              break
+            fi
+            echo "Container waking up, waiting 12 seconds..."
+            sleep 12
+          done
+
+      - name: Trigger Stock Intelligence Pipeline
+        run: |
+          FORCE_PARAM="${{ github.event.inputs.force }}"
+          ENDPOINT="https://stock-intelligence-yjsf.onrender.com/api/cron-trigger"
+          if [ "$FORCE_PARAM" = "true" ]; then
+            ENDPOINT="${ENDPOINT}?force=true"
+          fi
+
+          echo "Triggering pipeline via $ENDPOINT..."
+          for i in {1..5}; do
+            echo "Trigger attempt $i..."
+            RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$ENDPOINT")
+            echo "HTTP Status: $RESPONSE"
+            if [ "$RESPONSE" = "200" ]; then
+              echo "Pipeline execution successfully initiated on Render!"
+              exit 0
+            fi
+            echo "Retrying in 15 seconds..."
+            sleep 15
+          done
+          echo "Failed to trigger pipeline within 5 attempts."
+          exit 1

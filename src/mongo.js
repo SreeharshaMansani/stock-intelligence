@@ -1,20 +1,8 @@
 'use strict';
-/**
- * mongo.js — Store daily stock intelligence data directly to MongoDB.
- * Pure write-only helper (does not read/fetch).
- */
 
-const { MongoClient } = require('mongodb');
+const { getDb } = require('./mongoClient');
 
-/**
- * Saves a daily document containing all stock rows and report data to MongoDB.
- * @param {Object} data 
- * @param {string} data.runDate
- * @param {Array<Object>} data.stocks
- * @param {string} [data.reportText]
- * @param {Object} [data.macro]
- * @param {Array<string>} [data.tickers]
- */
+
 async function saveDailyDataToMongo(data) {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
@@ -22,15 +10,9 @@ async function saveDailyDataToMongo(data) {
     return;
   }
 
-  const dbName = process.env.MONGODB_DB_NAME || 'stock_intelligence';
-  const collectionName = process.env.MONGODB_COLLECTION || 'daily_reports';
-
-  let client;
   try {
-    client = new MongoClient(uri);
-    await client.connect();
-
-    const db = client.db(dbName);
+    const db = await getDb();
+    const collectionName = process.env.MONGODB_COLLECTION || 'daily_reports';
     const collection = db.collection(collectionName);
 
     const document = {
@@ -44,13 +26,10 @@ async function saveDailyDataToMongo(data) {
     };
 
     const result = await collection.insertOne(document);
+    const dbName = process.env.MONGODB_DB_NAME || 'stock_intelligence';
     console.log(`[MongoDB] ✓ Successfully stored daily document (ID: ${result.insertedId}) in ${dbName}.${collectionName}`);
   } catch (err) {
     console.error(`[MongoDB] ✗ Failed to store document to MongoDB:`, err.message);
-  } finally {
-    if (client) {
-      await client.close();
-    }
   }
 }
 

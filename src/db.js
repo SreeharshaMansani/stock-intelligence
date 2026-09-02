@@ -1,10 +1,5 @@
 'use strict';
-/**
- * db.js — SQLite wrapper replacing n8n's dataTable node.
- * Tables:
- *   stock_reports  — one row per (run_date, stock) run
- *   seen_headlines — dedup store for "Remove Duplicates" node logic
- */
+
 
 const Database = require('better-sqlite3');
 const path = require('path');
@@ -178,7 +173,6 @@ function insertRow(row) {
   `).run(params);
 }
 
-/** Get rows from last N days (Get Rows node) */
 function getRecentRows(days = 3) {
   const db = getDb();
   const cutoff = new Date();

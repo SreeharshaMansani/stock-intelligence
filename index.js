@@ -1,28 +1,20 @@
 'use strict';
 /**
- * index.js — Daily Stock Intelligence Report
- *
- * Production architecture:
- *   - Hosted on Render Free Web Service (dashboard-server.js)
- *   - Daily trigger via Cloudflare Worker (cloudflare-worker/worker.js)
- *     which fires at 7:00, 7:10, 7:20 AM IST (Mon–Fri) and retries
- *     until the Render container wakes and accepts the cron-trigger request.
- *
- * Run once:   node index.js --now
- * Scheduled:  node index.js          (uses CRON_SCHEDULE from .env)
+ * Daily Stock Intelligence Pipeline
  */
 
 require('dotenv').config();
 const cron = require('node-cron');
 
 const { cleanupOldRows, insertRow, getRecentRows } = require('./src/db');
-const { buildStockUniverse } = require('./src/sheets');
+const { buildStockUniverse } = require('./src/watchlist');
 const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
-const { buildExposureMap } = require('./src/exposure');
 const { processStock } = require('./src/stock');
-const { buildGeminiPrompt, generateReport, renderHtml } = require('./src/gemini');
+const { buildGeminiPrompt, generateReport, renderHtml } = require('./src/llm');
 const { sendReport } = require('./src/email');
 const { saveDailyDataToMongo } = require('./src/mongo');
+const { loadConfig } = require('./src/config');
+const { closeClient } = require('./src/mongoClient');
 
 // ──────────────────────────────────────────────
 // Helpers
@@ -87,8 +79,9 @@ async function sendErrorEmail(error, phase) {
     <div class="suggestions">
       <strong>Actionable Recovery Suggestions:</strong>
       <ul>
-        <li><strong>Credential Check:</strong> Verify Google Sheets Service Account JSON exists and <code>.env</code> has valid credentials.</li>
-        <li><strong>API Health:</strong> Ensure Gemini API is available and keys are active.</li>
+        <li><strong>MongoDB Check:</strong> Verify MongoDB Atlas is reachable and <code>MONGODB_URI</code> in <code>.env</code> is correct.</li>
+        <li><strong>Config Check:</strong> Ensure all required keys exist in MongoDB <code>app_config</code> collection (LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, etc.).</li>
+        <li><strong>API Health:</strong> Ensure LLM API is available and keys are active.</li>
         <li><strong>Database Lock:</strong> Ensure SQLite file at <code>${process.env.DB_PATH || './data/stock_reports.db'}</code> is not locked by another process.</li>
       </ul>
     </div>
@@ -106,7 +99,6 @@ async function sendErrorEmail(error, phase) {
 </html>`;
 
   try {
-    const { sendReport } = require('./src/email');
     await sendReport(errorHtml, `${reportDate} [FAILURE ALERT]`);
     console.log('  ✓ Failure alert email sent successfully');
   } catch (emailErr) {
@@ -121,13 +113,18 @@ async function run() {
     console.log(' Daily Stock Intelligence — ' + new Date().toISOString());
     console.log('═'.repeat(60));
 
+    // ── 0. Load runtime config from MongoDB ──────────────────
+    currentPhase = 'Loading Config from MongoDB';
+    console.log('\n[Phase 0] Loading runtime config from MongoDB…');
+    await loadConfig();
+
     // ── 1. Cleanup old rows (>3 days) ─────────────────────────
     currentPhase = 'Cleanup old database rows';
     cleanupOldRows(3);
 
-    // ── 2. Read Google Sheets → build stock universe ──────────
+    // ── 2. Read MongoDB → build stock universe ────────────────
     currentPhase = 'Building Stock Universe';
-    console.log('\n[Phase 1] Building stock universe from Google Sheets…');
+    console.log('\n[Phase 1] Building stock universe from MongoDB…');
     const stockUniverse = await buildStockUniverse();
     console.log(`  → ${stockUniverse.length} stock(s) loaded`);
 
@@ -142,16 +139,9 @@ async function run() {
     const { macro_news_text } = macroNewsResult;
     console.log('  → macro_status:', macroMarketsResult.macro_status);
 
-    // ── 4. Exposure news map ───────────────────────────────────
-    currentPhase = 'Fetching Exposure News';
-    console.log('\n[Phase 3] Fetching exposure news…');
-    const exposureMap = await buildExposureMap(stockUniverse);
-    const exposureCount = Object.keys(exposureMap).length;
-    console.log(`  → ${exposureCount} exposure term(s) fetched`);
-
-    // ── 5. Per-stock loop ──────────────────────────────────────
+    // ── 4. Per-stock loop ──────────────────────────────────────
     currentPhase = 'Processing Stocks';
-    console.log('\n[Phase 4] Processing stocks…');
+    console.log('\n[Phase 3] Processing stocks…');
     if (stockUniverse.length > 0) {
       for (let i = 0; i < stockUniverse.length; i++) {
         const stockConfig = stockUniverse[i];
@@ -228,38 +218,37 @@ async function run() {
       }
     }
 
-    // ── 6. Read rows for Gemini (last 1-3 days) ───────────────
+    // ── 5. Read rows for LLM (last 1-3 days) ─────────────────
     currentPhase = 'Reading Recent Rows';
-    console.log('\n[Phase 5] Reading recent rows for report…');
+    console.log('\n[Phase 4] Reading recent rows for report…');
     const isMonday = new Date().getDay() === 1;
     const rows = getRecentRows(isMonday ? 3 : 1);
     console.log(`  → ${rows.length} row(s) found`);
 
-    // ── 7. Build Gemini prompt ────────────────────────────────
-    currentPhase = 'Building Gemini Prompt';
-    console.log('\n[Phase 6] Building Gemini prompt…');
+    // ── 6. Build LLM prompt ──────────────────────────────────
+    currentPhase = 'Building LLM Prompt';
+    console.log('\n[Phase 5] Building LLM prompt…');
     const { prompt, _degraded } = buildGeminiPrompt({
       rows,
       macroMarketsText: macro_markets_text,
       macroNewsText: macro_news_text,
-      exposureMap,
       stocksConfig: stockUniverse,
     });
     console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
 
-    // ── 8. Call LLM (Gemini / Vertex AI) ─────────────────────
+    // ── 7. Call LLM ──────────────────────────────────────────
     currentPhase = 'Generating LLM Report';
-    console.log('\n[Phase 7] Generating report via LLM…');
+    console.log('\n[Phase 6] Generating report via LLM…');
     let reportText;
     try {
       reportText = await generateReport(prompt);
       console.log(`  → Report generated (${reportText.length} chars)`);
     } catch (err) {
-      console.error('  ✗ Gemini failed:', err.message);
-      reportText = `# Report Generation Failed\n\nGemini API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
+      console.error('  ✗ LLM failed:', err.message);
+      reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
     }
 
-    // ── 9. Render HTML + send email ───────────────────────────
+    // ── 8. Render HTML + send email ───────────────────────────
     currentPhase = 'Rendering HTML & Archiving';
     const reportDate = fmtDate();
     const html = renderHtml(reportText, reportDate);
@@ -294,7 +283,7 @@ async function run() {
       console.error('  ✗ Failed to save local report:', err.message);
     }
 
-    // Save daily document to MongoDB (pure write-only storage)
+    // Save daily document to MongoDB
     try {
       const runDateStr = new Date().toISOString().split('T')[0];
       await saveDailyDataToMongo({
@@ -312,7 +301,7 @@ async function run() {
     }
 
     currentPhase = 'Sending Email Dispatch';
-    console.log('\n[Phase 8] Sending email…');
+    console.log('\n[Phase 7] Sending email…');
     const isDryRun = process.argv.includes('--dry-run') || process.argv.includes('--mock');
     if (isDryRun) {
       console.log(`  ⚠ Dry-run/Mock mode: Skipping email dispatch. You can open and view your beautiful HTML report directly at: ./reports/${reportFilename}`);
@@ -333,6 +322,9 @@ async function run() {
     console.error(fatalError);
     await sendErrorEmail(fatalError, currentPhase);
     throw fatalError;
+  } finally {
+    // Gracefully close MongoDB connection
+    await closeClient();
   }
 }
 

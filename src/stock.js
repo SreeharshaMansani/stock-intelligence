@@ -1,21 +1,13 @@
 'use strict';
-/**
- * stock.js
- * Per-stock data pipeline:
- *   - Google News fetch + parse + filter + sentiment
- *   - Yahoo Finance: price (v8 chart + v7 quote fallback + DB cache)
- *   - Yahoo Finance: fundamentals (15-point expanded quoteSummary)
- *   - Screener.in: promoter holding + pledge % (graceful fallback)
- */
+// Per-stock news, technical price, and fundamentals pipeline
 
 const axios = require('axios');
 const { filterSeenHeadlines, getLatestStockRow } = require('./db');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const POS_WORDS = ['rise','gain','surge','profit','beat','rally','jump','climb','boost','strong','growth','upgrade','positive','record','soar','expand','outperform','bullish','momentum','win','wins','tops','approves','acquires','launches'];
-const NEG_WORDS = ['fall','loss','miss','decline','drop','weakness','plunge','tumble','crash','weak','downgrade','negative','concern','risk','cut','slump','underperform','bearish','probe','fraud','penalty','fine','lawsuit','default','delay'];
+const POS_WORDS = ['rise', 'gain', 'surge', 'profit', 'beat', 'rally', 'jump', 'climb', 'boost', 'strong', 'growth', 'upgrade', 'positive', 'record', 'soar', 'expand', 'outperform', 'bullish', 'momentum', 'win', 'wins', 'tops', 'approves', 'acquires', 'launches'];
+const NEG_WORDS = ['fall', 'loss', 'miss', 'decline', 'drop', 'weakness', 'plunge', 'tumble', 'crash', 'weak', 'downgrade', 'negative', 'concern', 'risk', 'cut', 'slump', 'underperform', 'bearish', 'probe', 'fraud', 'penalty', 'fine', 'lawsuit', 'default', 'delay'];
 
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function str(v) {
   if (v == null) return '';
   if (typeof v === 'string') return v;
@@ -42,38 +34,32 @@ async function fetchStockNews(stockConfig) {
   }
 }
 
-/** Clean and validate news headline */
 function cleanNewsHeadline(rawTitle) {
   if (!rawTitle) return { title: '', source: 'Google News', isValid: false };
 
   const lastDash = rawTitle.lastIndexOf(' - ');
-  let title  = lastDash > 0 ? rawTitle.substring(0, lastDash).trim() : rawTitle;
+  let title = lastDash > 0 ? rawTitle.substring(0, lastDash).trim() : rawTitle;
   let source = lastDash > 0 ? rawTitle.substring(lastDash + 3).trim() : 'Google News';
 
-  // 1. Filter out spammy/junk sources and video scrapers
   const blockedSources = ['mshale', 'youtube', 'video'];
   if (blockedSources.some(b => source.toLowerCase().includes(b))) {
     return { title: '', source: '', isValid: false };
   }
 
-  // 2. Reject video hash IDs e.g. (fF5vwYosiY) or repetitive clickbait phrases
   if (/\([a-zA-Z0-9_-]{7,15}\)/.test(title) || /SHARE NEWS TODAY/i.test(title)) {
     return { title: '', source: '', isValid: false };
   }
 
-  // 3. Reject non-Latin/Hindi video title clickbait (Devanagari script)
   if (/[\u0900-\u097F]/.test(title)) {
     return { title: '', source: '', isValid: false };
   }
 
-  // 4. Strip emojis and special spam symbols
   title = title
     .replace(/[\u{1F300}-\u{1FAFF}\u{1F600}-\u{1F64F}\u{2600}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1F1E0}-\u{1F1FF}]/gu, '')
     .replace(/[🔴😍⚡💥🔥🚨📢👉₹]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // If title is too short or empty after stripping
   if (title.length < 15) {
     return { title: '', source: '', isValid: false };
   }
@@ -81,7 +67,6 @@ function cleanNewsHeadline(rawTitle) {
   return { title, source, isValid: true };
 }
 
-/** Parse RSS XML and return normalized article objects */
 function parseStockNews(xmlText, stockConfig) {
   if (!xmlText) return [];
   const items = [];
@@ -89,10 +74,10 @@ function parseStockNews(xmlText, stockConfig) {
   let m;
   while ((m = itemRegex.exec(xmlText)) !== null) {
     const block = m[1];
-    const titleM   = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/);
-    const linkM    = block.match(/<link>([\s\S]*?)<\/link>/);
-    const descM    = block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/);
-    const pubM     = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
+    const titleM = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/);
+    const linkM = block.match(/<link>([\s\S]*?)<\/link>/);
+    const descM = block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/);
+    const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
 
     const rawTitle = str(titleM ? titleM[1] : '').trim();
     if (!rawTitle) continue;
@@ -100,19 +85,19 @@ function parseStockNews(xmlText, stockConfig) {
     const { title, source, isValid } = cleanNewsHeadline(rawTitle);
     if (!isValid) continue;
 
-    const rawDesc  = str(descM ? descM[1] : '')
+    const rawDesc = str(descM ? descM[1] : '')
       .replace(/<[^>]+>/g, '')
       .replace(/[\u{1F300}-\u{1FAFF}\u{1F600}-\u{1F64F}\u{2600}-\u{27BF}]/gu, '')
       .replace(/\s+/g, ' ')
       .trim();
-    const pubDate  = str(pubM ? pubM[1] : '').trim();
+    const pubDate = str(pubM ? pubM[1] : '').trim();
     const pubTimestamp = pubDate ? (new Date(pubDate).getTime() || 0) : 0;
 
     items.push({
       stock: stockConfig.stock,
       title,
       snippet: rawDesc.slice(0, 400),
-      link:    str(linkM ? linkM[1] : '').trim(),
+      link: str(linkM ? linkM[1] : '').trim(),
       pubDate,
       pubTimestamp,
       source,
@@ -121,7 +106,6 @@ function parseStockNews(xmlText, stockConfig) {
   return items;
 }
 
-/** Filter — Alias + Date */
 function filterByAliasAndDate(articles, stockConfig) {
   const aliases = stockConfig.aliases || [];
   const now = Date.now();
@@ -136,7 +120,6 @@ function filterByAliasAndDate(articles, stockConfig) {
   });
 }
 
-/** Score sentiment */
 function scoreSentiment(articles) {
   return articles.map(a => {
     const text = (a.title + ' ' + (a.snippet || '')).toLowerCase();
@@ -147,20 +130,19 @@ function scoreSentiment(articles) {
   });
 }
 
-/** Build News Bundle */
 function buildNewsBundle(articles) {
-  const titles    = articles.map(a => a.title);
-  const snippets  = articles.map(a => a.snippet || '');
-  const sources   = articles.map(a => a.source);
+  const titles = articles.map(a => a.title);
+  const snippets = articles.map(a => a.snippet || '');
+  const sources = articles.map(a => a.source);
   const sentiments = articles.map(a => a.sentiment);
-  const links     = articles.map(a => a.link);
+  const links = articles.map(a => a.link);
 
   const article_count = titles.length;
-  const top_headline  = titles[0] || '';
+  const top_headline = titles[0] || '';
   const avg_sentiment = sentiments.length === 0 ? 0 :
     parseFloat((sentiments.reduce((a, b) => a + b, 0) / sentiments.length).toFixed(2));
-  const sources_csv   = [...new Set(sources)].slice(0, 5).join(', ') || '';
-  const news_text   = article_count === 0
+  const sources_csv = [...new Set(sources)].slice(0, 5).join(', ') || '';
+  const news_text = article_count === 0
     ? 'No company-specific news available in last 36 hours'
     : titles.map((t, i) => `Title: ${t}\nSummary: ${snippets[i] || ''}`).join('\n\n').slice(0, 4000);
 
@@ -168,9 +150,6 @@ function buildNewsBundle(articles) {
 }
 
 
-// ──────────────────────────────────────────────
-// Yahoo Finance Price Data
-// ──────────────────────────────────────────────
 async function fetchPriceData(ticker) {
   const FAILED = {
     current_price: 0, prev_close: 0,
@@ -189,15 +168,15 @@ async function fetchPriceData(ticker) {
 
     const src = res.data;
     const result = src?.chart?.result?.[0];
-    const err    = src?.chart?.error;
+    const err = src?.chart?.error;
     if (err || !result) return FAILED;
 
-    const meta   = result.meta || {};
+    const meta = result.meta || {};
     const closes = (result.indicators?.quote?.[0]?.close || []).filter(x => x != null);
-    const price  = meta.regularMarketPrice || closes[closes.length - 1] || 0;
-    const prev   = meta.previousClose      || closes[closes.length - 2] || 0;
-    const high52 = meta.fiftyTwoWeekHigh   || 0;
-    const low52  = meta.fiftyTwoWeekLow    || 0;
+    const price = meta.regularMarketPrice || closes[closes.length - 1] || 0;
+    const prev = meta.previousClose || closes[closes.length - 2] || 0;
+    const high52 = meta.fiftyTwoWeekHigh || 0;
+    const low52 = meta.fiftyTwoWeekLow || 0;
 
     if (!price || isNaN(price) || price === 0) return { ...FAILED, price_status: 'fetch_failed' };
 
@@ -207,15 +186,15 @@ async function fetchPriceData(ticker) {
     const distHigh = high52 > 0 ? ((price / high52 - 1) * 100) : 0;
 
     return {
-      current_price:          parseFloat(price.toFixed(2)),
-      prev_close:             parseFloat(prev.toFixed(2)),
-      pct_change_1d:          parseFloat(pct1d.toFixed(2)),
-      pct_change_5d:          parseFloat(pct5d.toFixed(2)),
-      fifty_two_week_high:    parseFloat(high52.toFixed(2)),
-      fifty_two_week_low:     parseFloat(low52.toFixed(2)),
-      distance_52w_high_pct:  parseFloat(distHigh.toFixed(2)),
-      currency:               meta.currency || 'INR',
-      price_status:           'ok',
+      current_price: parseFloat(price.toFixed(2)),
+      prev_close: parseFloat(prev.toFixed(2)),
+      pct_change_1d: parseFloat(pct1d.toFixed(2)),
+      pct_change_5d: parseFloat(pct5d.toFixed(2)),
+      fifty_two_week_high: parseFloat(high52.toFixed(2)),
+      fifty_two_week_low: parseFloat(low52.toFixed(2)),
+      distance_52w_high_pct: parseFloat(distHigh.toFixed(2)),
+      currency: meta.currency || 'INR',
+      price_status: 'ok',
     };
   } catch (err) {
     console.warn(`[Price] Failed for ${ticker}:`, err.message);
@@ -243,15 +222,15 @@ async function fetchPriceFromQuote(ticker) {
     const distHigh = high52 > 0 ? ((price / high52 - 1) * 100) : 0;
 
     return {
-      current_price:          parseFloat(price.toFixed(2)),
-      prev_close:             parseFloat(prev.toFixed(2)),
-      pct_change_1d:          parseFloat(computedPct1d.toFixed(2)),
-      pct_change_5d:          0,
-      fifty_two_week_high:    parseFloat(high52.toFixed(2)),
-      fifty_two_week_low:     parseFloat(low52.toFixed(2)),
-      distance_52w_high_pct:  parseFloat(distHigh.toFixed(2)),
-      currency:               result.currency || 'INR',
-      price_status:           'ok',
+      current_price: parseFloat(price.toFixed(2)),
+      prev_close: parseFloat(prev.toFixed(2)),
+      pct_change_1d: parseFloat(computedPct1d.toFixed(2)),
+      pct_change_5d: 0,
+      fifty_two_week_high: parseFloat(high52.toFixed(2)),
+      fifty_two_week_low: parseFloat(low52.toFixed(2)),
+      distance_52w_high_pct: parseFloat(distHigh.toFixed(2)),
+      currency: result.currency || 'INR',
+      price_status: 'ok',
     };
   } catch (err) {
     console.warn(`[Price Quote Fallback] Failed for ${ticker}:`, err.message);
@@ -260,9 +239,7 @@ async function fetchPriceFromQuote(ticker) {
 }
 
 
-// ──────────────────────────────────────────────
-// Yahoo Finance Session (crumb + cookie)
-// ──────────────────────────────────────────────
+
 let _yahooSession = null;
 let _yahooSessionExpiry = 0;
 
@@ -300,9 +277,7 @@ async function getYahooSession() {
 }
 
 
-// ──────────────────────────────────────────────
-// Yahoo Finance — 15-Point Fundamentals
-// ──────────────────────────────────────────────
+
 function fmt(raw, multiplier = 1, decimals = 2, suffix = '') {
   if (raw == null || isNaN(raw)) return 'N/A';
   return `${(raw * multiplier).toFixed(decimals)}${suffix}`;
@@ -313,8 +288,8 @@ function fmtCurrency(raw) {
   const abs = Math.abs(raw);
   const sign = raw < 0 ? '-' : '';
   if (abs >= 1e12) return `${sign}₹${(abs / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9)  return `${sign}₹${(abs / 1e9).toFixed(2)}B`;
-  if (abs >= 1e7)  return `${sign}₹${(abs / 1e7).toFixed(2)}Cr`;
+  if (abs >= 1e9) return `${sign}₹${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)}Cr`;
   return `${sign}₹${abs.toFixed(0)}`;
 }
 
@@ -356,10 +331,10 @@ async function fetchFundamentals(ticker) {
     const result = res.data?.quoteSummary?.result?.[0];
     if (!result) return FAILED;
 
-    const fd = result.financialData        || {};
+    const fd = result.financialData || {};
     const ks = result.defaultKeyStatistics || {};
-    const sd = result.summaryDetail        || {};
-    const ce = result.calendarEvents       || {};
+    const sd = result.summaryDetail || {};
+    const ce = result.calendarEvents || {};
     const mh = result.majorHoldersBreakdown || {};
 
     // ── #1 ROE ──────────────────────────────────────────────
@@ -397,7 +372,6 @@ async function fetchFundamentals(ticker) {
     let ocf_vs_net_income = NA;
     if (ocfRaw != null && netIncomeRaw != null && netIncomeRaw !== 0) {
       const ratio = (ocfRaw / netIncomeRaw).toFixed(2);
-      // OCF/NetIncome > 1 = healthy (real cash backing reported profit)
       ocf_vs_net_income = `${ratio}x ${parseFloat(ratio) >= 1.0 ? '✓' : '⚠'}`;
     }
 
@@ -446,7 +420,7 @@ async function fetchFundamentals(ticker) {
     const naCount = allFields.filter(f => f === NA || f === 'N/A').length;
     const fundamentals_fetch_status = naCount === 0 ? 'ok'
       : naCount >= allFields.length - 2 ? 'failed'
-      : 'partial';
+        : 'partial';
 
     return {
       roe, debt_to_equity, interest_coverage,
@@ -466,11 +440,7 @@ async function fetchFundamentals(ticker) {
 }
 
 
-// ──────────────────────────────────────────────
-// Screener.in — Promoter Holding + Pledge % (#9 & #10)
-// ──────────────────────────────────────────────
 async function fetchPromoterData(ticker) {
-  // Derive Screener.in company slug from NSE ticker (strip .NS suffix)
   const symbol = ticker.replace(/\.NS$/i, '').replace(/\.BO$/i, '');
   const url = `https://www.screener.in/company/${symbol}/consolidated/`;
   try {
@@ -485,14 +455,12 @@ async function fetchPromoterData(ticker) {
     });
     const html = res.data || '';
 
-    // Screener.in HTML: shareholding table has promoter % in a structured list
-    // Pattern: "Promoters" row in the shareholders section
     const promoterMatch = html.match(/Promoters[\s\S]{0,300}?(\d{1,3}\.\d{1,2})\s*%/i);
-    const pledgeMatch   = html.match(/Pledged[\s\S]{0,200}?(\d{1,3}\.\d{1,2})\s*%/i);
+    const pledgeMatch = html.match(/Pledged[\s\S]{0,200}?(\d{1,3}\.\d{1,2})\s*%/i);
 
     return {
       promoter_holding_pct: promoterMatch ? `${promoterMatch[1]}%` : 'N/A',
-      promoter_pledge_pct:  pledgeMatch   ? `${pledgeMatch[1]}%`   : 'N/A',
+      promoter_pledge_pct: pledgeMatch ? `${pledgeMatch[1]}%` : 'N/A',
     };
   } catch (err) {
     console.warn(`[Promoter] Screener.in fetch failed for ${symbol}:`, err.message);
@@ -501,21 +469,16 @@ async function fetchPromoterData(ticker) {
 }
 
 
-// ──────────────────────────────────────────────
-// Main: process one stock end-to-end
-// ──────────────────────────────────────────────
+
 async function processStock(stockConfig) {
   const { stock } = stockConfig;
   console.log(`[Stock] Processing ${stock}…`);
 
-  // 1. Fetch & parse stock news
-  const xml      = await fetchStockNews(stockConfig);
-  let articles   = parseStockNews(xml, stockConfig);
+  const xml = await fetchStockNews(stockConfig);
+  let articles = parseStockNews(xml, stockConfig);
 
-  // 2. Filter by alias + date
   articles = filterByAliasAndDate(articles, stockConfig);
 
-  // Fallback news query if strict filters returned 0 articles
   if (articles.length === 0 && stockConfig.simple) {
     console.log(`[Stock News] No direct news found for ${stock}. Trying broader fallback news query...`);
     const fallbackConfig = {
@@ -531,19 +494,44 @@ async function processStock(stockConfig) {
     }
   }
 
-  // 3. Dedup
   articles = filterSeenHeadlines(stock, articles);
 
-  // 4. Limit to 10
   articles = articles.slice(0, 10);
 
-  // 5. Score sentiment
   articles = scoreSentiment(articles);
 
-  // 6. Build news bundle
   const bundle = buildNewsBundle(articles);
 
-  // 7. Price data with multi-layer fallbacks
+  let webSearchText = '';
+  let exposureNewsText = '';
+  try {
+    const { searchWeb, fetchExposureNews } = require('./search');
+
+    if (stockConfig.simple) {
+      const tavilyResults = await searchWeb(`${stockConfig.simple} stock news latest`, { maxResults: 3 });
+      if (tavilyResults.length > 0) {
+        const tavilyLines = tavilyResults.map(r => `  - ${r.title}: ${r.content}`);
+        webSearchText = 'TAVILY WEB INTELLIGENCE (real-time web search):\n' + tavilyLines.join('\n');
+        console.log(`  → Tavily: ${tavilyResults.length} web result(s) for ${stock}`);
+
+        const tavilySuffix = tavilyResults
+          .map(r => `Title: ${r.title}\nSummary: ${r.content} [Source: Tavily Web Search]`)
+          .join('\n\n');
+        bundle.news_text = bundle.news_text + '\n\n--- Web Search Results ---\n' + tavilySuffix;
+        bundle.article_count += tavilyResults.length;
+      }
+    }
+
+    if (stockConfig.exposures && stockConfig.exposures.length > 0) {
+      exposureNewsText = await fetchExposureNews(stockConfig.exposures);
+      if (exposureNewsText) {
+        console.log(`  → Tavily: exposure factor news fetched for ${stock}`);
+      }
+    }
+  } catch (err) {
+    console.warn(`[Search] Tavily enrichment failed for ${stock}:`, err.message);
+  }
+
   let priceData = await fetchPriceData(stock);
 
   if (priceData.price_status !== 'ok') {
@@ -560,28 +548,25 @@ async function processStock(stockConfig) {
     if (cachedRow) {
       console.log(`[Price] Found cached price for ${stock} from ${cachedRow.run_date} (Price: ₹${cachedRow.current_price})`);
       priceData = {
-        current_price:          cachedRow.current_price,
-        prev_close:             cachedRow.prev_close,
-        pct_change_1d:          cachedRow.pct_change_1d,
-        pct_change_5d:          cachedRow.pct_change_5d,
-        fifty_two_week_high:    cachedRow.fifty_two_week_high,
-        fifty_two_week_low:     cachedRow.fifty_two_week_low,
-        distance_52w_high_pct:  cachedRow.distance_52w_high_pct,
-        currency:               cachedRow.sources?.includes('USD') ? 'USD' : 'INR',
-        price_status:           'cached',
+        current_price: cachedRow.current_price,
+        prev_close: cachedRow.prev_close,
+        pct_change_1d: cachedRow.pct_change_1d,
+        pct_change_5d: cachedRow.pct_change_5d,
+        fifty_two_week_high: cachedRow.fifty_two_week_high,
+        fifty_two_week_low: cachedRow.fifty_two_week_low,
+        distance_52w_high_pct: cachedRow.distance_52w_high_pct,
+        currency: cachedRow.sources?.includes('USD') ? 'USD' : 'INR',
+        price_status: 'cached',
       };
     }
   }
 
-  // 8. Fetch 15-point fundamentals (Yahoo Finance)
   const fundamentals = await fetchFundamentals(stock);
 
-  // 9. Fetch promoter data (Screener.in — graceful fallback)
   const promoterData = await fetchPromoterData(stock);
 
   const run_date = new Date().toISOString().split('T')[0];
 
-  // Log summary
   console.log([
     `  ✓ ${stock}`,
     `${bundle.article_count} articles`,
@@ -600,43 +585,41 @@ async function processStock(stockConfig) {
   return {
     run_date,
     stock,
-    // News
-    article_count:          bundle.article_count,
-    top_headline:           bundle.top_headline,
-    news_text:              bundle.news_text,
-    avg_sentiment:          bundle.avg_sentiment,
-    sources:                bundle.sources_csv,
-    // Price
-    current_price:          priceData.current_price,
-    pct_change_1d:          priceData.pct_change_1d,
-    pct_change_5d:          priceData.pct_change_5d,
-    distance_52w_high_pct:  priceData.distance_52w_high_pct,
-    price_status:           priceData.price_status,
-    // Fundamentals — 15 points
-    roe:                    fundamentals.roe,
-    debt_to_equity:         fundamentals.debt_to_equity,
-    interest_coverage:      fundamentals.interest_coverage,
-    revenue_growth:         fundamentals.revenue_growth,
-    eps_growth:             fundamentals.eps_growth,
-    operating_cashflow:     fundamentals.operating_cashflow,
-    net_income:             fundamentals.net_income,
-    free_cashflow:          fundamentals.free_cashflow,
-    ocf_vs_net_income:      fundamentals.ocf_vs_net_income || 'N/A',
-    pe_ratio:               fundamentals.pe_ratio,
-    forward_pe:             fundamentals.forward_pe,
-    profit_margins:         fundamentals.profit_margins,
-    earnings_growth:        fundamentals.earnings_growth,
-    total_debt:             fundamentals.total_debt,
-    institutions_pct:       fundamentals.institutions_pct,
-    next_earnings_date:     fundamentals.next_earnings_date,
+
+    article_count: bundle.article_count,
+    top_headline: bundle.top_headline,
+    news_text: bundle.news_text,
+    avg_sentiment: bundle.avg_sentiment,
+    sources: bundle.sources_csv,
+    current_price: priceData.current_price,
+    pct_change_1d: priceData.pct_change_1d,
+    pct_change_5d: priceData.pct_change_5d,
+    distance_52w_high_pct: priceData.distance_52w_high_pct,
+    price_status: priceData.price_status,
+    roe: fundamentals.roe,
+    debt_to_equity: fundamentals.debt_to_equity,
+    interest_coverage: fundamentals.interest_coverage,
+    revenue_growth: fundamentals.revenue_growth,
+    eps_growth: fundamentals.eps_growth,
+    operating_cashflow: fundamentals.operating_cashflow,
+    net_income: fundamentals.net_income,
+    free_cashflow: fundamentals.free_cashflow,
+    ocf_vs_net_income: fundamentals.ocf_vs_net_income || 'N/A',
+    pe_ratio: fundamentals.pe_ratio,
+    forward_pe: fundamentals.forward_pe,
+    profit_margins: fundamentals.profit_margins,
+    earnings_growth: fundamentals.earnings_growth,
+    total_debt: fundamentals.total_debt,
+    institutions_pct: fundamentals.institutions_pct,
+    next_earnings_date: fundamentals.next_earnings_date,
     fundamentals_fetch_status: fundamentals.fundamentals_fetch_status,
-    // Promoter (Screener.in)
-    promoter_holding_pct:   promoterData.promoter_holding_pct,
-    promoter_pledge_pct:    promoterData.promoter_pledge_pct,
-    // In-memory extras for prompt builder
-    _bundle:                bundle,
-    _price:                 priceData,
-    _fundamentals:          { ...fundamentals, ...promoterData },
+    promoter_holding_pct: promoterData.promoter_holding_pct,
+    promoter_pledge_pct: promoterData.promoter_pledge_pct,
+    _web_search_text: webSearchText,
+    _exposure_news_text: exposureNewsText,
+    _bundle: bundle,
+    _price: priceData,
+    _fundamentals: { ...fundamentals, ...promoterData },
   };
 }
 
