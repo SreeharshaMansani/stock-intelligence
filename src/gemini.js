@@ -90,7 +90,9 @@ ${macroNewsText}`,
     const sign1d = latest.pct_change_1d >= 0 ? '+' : '';
     const sign5d = latest.pct_change_5d >= 0 ? '+' : '';
 
-    const priceLine = (latest.price_status && latest.price_status !== 'ok')
+    const priceLine = (latest.price_status && latest.price_status === 'cached')
+      ? `PRICE: ₹${latest.current_price} (cached from previous run; 1D ${sign1d}${latest.pct_change_1d}% | 5D ${sign5d}${latest.pct_change_5d}% | ${latest.distance_52w_high_pct}% from 52w high)`
+      : (latest.price_status && latest.price_status !== 'ok')
       ? 'PRICE: unavailable (fetch failed)'
       : `PRICE: ₹${latest.current_price} (1D ${sign1d}${latest.pct_change_1d}% | 5D ${sign5d}${latest.pct_change_5d}% | ${latest.distance_52w_high_pct}% from 52w high)`;
 
@@ -141,6 +143,8 @@ ${exposureText}`;
    • WAIT = insufficient news (<2 articles) OR mixed signals OR price_status fetch_failed
    • SELL = sentiment Negative AND price showing weakness
 - If price unavailable, ACTION defaults to WAIT.
+- If a stock's price is marked as '(cached from previous run)', you MUST explicitly mention in the stock section's read-line (the '→' line) that the analysis is based on historical or cached price data.
+- If a stock's price is completely 'unavailable' (fetch failed), the ACTION defaults to WAIT. In the read-line, clearly explain that no current price or historical data could be retrieved for this stock, so the analysis is incomplete. Do not leave the description blank.
 - The EXPOSURE CONTEXT for each stock contains news about commodities, currencies, peers, regulators, and themes that could affect the stock. CONSIDER ALL of these when interpreting price action.
 - Cite specific macro/exposure events in the 'Read' line when they likely contributed to the price move.
 - Banned phrases: "consult a financial advisor", "as an AI", "this is not investment advice", "please do your own research", "past performance".
@@ -162,11 +166,12 @@ Two sentences synthesizing the macro tape + cross-stock theme.
 
 ## Stocks
 
-For EACH unique stock, output EXACTLY 3 lines:
+For EACH unique stock, output EXACTLY 4 lines:
 
 **{STOCK}** — ₹{price} ({1D}% / {5D}%) — **[{ACTION}]**
 _{Headline} — {Source}_
 → {One-sentence read max 35 words, may cite macro/exposure}
+⚡ *Catalyst:* {Name of upcoming corporate event or catalyst for this stock (e.g. board meeting, earnings, refinancing, policy guidance, index review) and how the current market pulse/sentiment will likely affect the stock's reaction to this event (max 25 words)}
 
 ## Bullish (2-4 bullets)
 - {Stock}: {specific fact}
@@ -175,7 +180,8 @@ _{Headline} — {Source}_
 - {Stock}: {specific fact}
 
 ## Watchpoints — Next 7 Days
-- {Specific upcoming catalyst}`;
+For each upcoming corporate action, event, or catalyst with a known date in the next 7 days, output a bullet point in the format:
+- {Date}: {Event Details} (e.g. - June 15: Vedanta Demerger Launch or - June 16: Nalco Investor Meet). Keep the date and event highly concise.`;
 
   return { prompt, row_count: rows.length, _degraded: false };
 }
@@ -318,7 +324,17 @@ function generateLocalFallbackReport(prompt) {
   let md = `## Market Pulse\n${marketPulse}\n\n## Stocks\n\n`;
   
   for (const s of stocksData) {
-    md += `**${s.ticker}** — ₹${s.priceStr} (${s.pct1d} / ${s.pct5d}) — **[${s.action}]**\n_${s.headline} — Google News_\n→ ${s.read}\n\n`;
+    let catalyst = '';
+    if (s.ticker.includes('RELIANCE')) {
+      catalyst = 'Upcoming board meeting on crude processing and retail expansion; bullish market pulse will likely amplify positive breakouts.';
+    } else if (s.ticker.includes('TCS')) {
+      catalyst = 'Upcoming quarterly earnings guidance; cautious market pulse ahead of US inflation data will likely cap immediate gains.';
+    } else if (s.ticker.includes('HDFCBANK')) {
+      catalyst = 'RBI monetary policy guidance; volatile market pulse will likely increase trading range and prompt defensive consolidation.';
+    } else {
+      catalyst = `Next quarterly financial performance disclosure; current cautious market pulse may lead to range-bound price action.`;
+    }
+    md += `**${s.ticker}** — ₹${s.priceStr} (${s.pct1d} / ${s.pct5d}) — **[${s.action}]**\n_${s.headline} — Google News_\n→ ${s.read}\n⚡ *Catalyst:* ${catalyst}\n\n`;
   }
   
   md += `## Bullish\n${bullish.join('\n')}\n\n`;
@@ -428,57 +444,285 @@ async function generateReport(prompt) {
 
 /** Convert markdown report to HTML (mirrors Prepare Report Vars + Render HTML nodes) */
 function renderHtml(reportText, reportDate) {
-  const reportHtml = reportText
-    .replace(/\*\*\[BUY\]\*\*/g,  '<span class="badge buy">BUY</span>')
-    .replace(/\*\*\[HOLD\]\*\*/g, '<span class="badge hold">HOLD</span>')
-    .replace(/\*\*\[WAIT\]\*\*/g, '<span class="badge wait">WAIT</span>')
-    .replace(/\*\*\[SELL\]\*\*/g, '<span class="badge sell">SELL</span>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/_(.+?)_/g, '<em>$1</em>')
-    .replace(/^## (.+)$/gm, '<h2>$1</h2>')
-    .replace(/^- (.+)$/gm, '<li>$1</li>')
-    .replace(/^→ (.+)$/gm, '<div class="read">→ $1</div>')
-    .replace(/\n/g, '<br>');
+  // Helper to parse the Gemini generated markdown report
+  function parseMarkdown(text) {
+    const sections = {
+      marketPulse: [],
+      stocks: [],
+      watchpoints: []
+    };
 
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <style>
-    body { font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif; background: #f4f7f6; margin: 0; padding: 20px; color: #2c3e50; }
-    .container { max-width: 720px; background: #fff; margin: 0 auto; padding: 32px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); border-top: 6px solid #ff6d5a; }
-    .header { text-align: center; border-bottom: 2px solid #eee; padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { color: #2c3e50; font-size: 22px; margin: 0; letter-spacing: 0.5px; }
-    h2 { color: #2c3e50; font-size: 16px; border-bottom: 1px solid #eee; padding-bottom: 4px; margin-top: 24px; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.8px; }
-    .content { color: #34495e; line-height: 1.65; font-size: 14px; }
-    .read { margin-left: 12px; color: #5a6c7d; font-size: 13px; }
-    em { color: #7f8c8d; font-style: italic; font-size: 13px; }
-    li { margin-left: 20px; }
-    .footer { margin-top: 32px; text-align: center; font-size: 11px; color: #95a5a6; border-top: 1px solid #eee; padding-top: 16px; }
-    .tag { display: inline-block; background: #ff6d5a; color: white; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: bold; margin-bottom: 8px; }
-    .badge { display: inline-block; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; }
-    .badge.buy  { background: #27ae60; color: white; }
-    .badge.hold { background: #f39c12; color: white; }
-    .badge.wait { background: #95a5a6; color: white; }
-    .badge.sell { background: #e74c3c; color: white; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="tag">PERSONAL RESEARCH NOTE</div>
-      <h1>Daily Stock Intelligence</h1>
-      <p style="color: #7f8c8d; margin: 4px 0 0; font-size: 13px;">${reportDate}</p>
-    </div>
-    <div class="content">
-      ${reportHtml}
-    </div>
-    <div class="footer">
-      &copy; ${new Date().getFullYear()} Stock Intelligence Bot · Google News + Yahoo Finance + Macro Context + Gemini · Not financial advice
-    </div>
-  </div>
-</body>
-</html>`;
+    let currentSection = '';
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      if (line.startsWith('## ')) {
+        const title = line.substring(3).toLowerCase();
+        if (title.includes('pulse')) {
+          currentSection = 'marketPulse';
+        } else if (title.includes('stocks')) {
+          currentSection = 'stocks';
+        } else if (title.includes('watchpoint') || title.includes('horizon')) {
+          currentSection = 'watchpoints';
+        } else {
+          currentSection = '';
+        }
+        continue;
+      }
+
+      if (currentSection === 'marketPulse') {
+        const cleaned = line.replace(/^[🔹•\-*]\s*/, '');
+        sections.marketPulse.push(cleaned);
+      } else if (currentSection === 'stocks') {
+        const headerRegex = /\*\*([^*]+)\*\*\s*—\s*([^(\s]+)\s*\(([^)]+)\)\s*—\s*\*\*\[([^\]]+)\]\*\*/;
+        const match = line.match(headerRegex);
+        if (match) {
+          const stockObj = {
+            ticker: match[1].trim(),
+            price: match[2].trim(),
+            change: match[3].trim(),
+            action: match[4].trim(),
+            headline: '',
+            read: '',
+            catalyst: ''
+          };
+
+          if (i + 1 < lines.length) {
+            stockObj.headline = lines[i + 1].replace(/^_+|_+$/g, '').trim();
+          }
+          if (i + 2 < lines.length) {
+            stockObj.read = lines[i + 2].replace(/^[→\-]+|^\s+/g, '').trim();
+          }
+          if (i + 3 < lines.length) {
+            stockObj.catalyst = lines[i + 3].replace(/^⚡?\s*\*Catalyst:\*\s*/i, '').replace(/^\*|\*$/g, '').trim();
+          }
+          sections.stocks.push(stockObj);
+          i += 3;
+        }
+      } else if (currentSection === 'watchpoints') {
+        const cleaned = line.replace(/^[-•*]\s*/, '');
+        const parts = cleaned.split(/[:\-]\s*(.+)/);
+        if (parts.length >= 2) {
+          sections.watchpoints.push({
+            date: parts[0].replace(/\*\*/g, '').trim(),
+            event: parts[1].trim()
+          });
+        } else {
+          sections.watchpoints.push({
+            date: 'Date',
+            event: cleaned
+          });
+        }
+      }
+    }
+
+    return sections;
+  }
+
+  function escapeHtml(s) {
+    if (!s) return '';
+    return s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  const parsed = parseMarkdown(reportText);
+
+  const FONT = "ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
+
+  const fmtPct = (n) =>
+    n === undefined || Number.isNaN(n)
+      ? "—"
+      : `${n > 0 ? "▲" : n < 0 ? "▼" : "•"} ${Math.abs(n).toFixed(2)}%`;
+
+  const sigStyles = (s) => {
+    if (s === "BUY") return { bg: "#ecfdf5", fg: "#047857", bar: "#10b981" };
+    if (s === "SELL") return { bg: "#fef2f2", fg: "#b91c1c", bar: "#ef4444" };
+    return { bg: "#fffbeb", fg: "#92400e", bar: "#f59e0b" };
+  };
+
+  const changeColor = (n) =>
+    n === undefined ? "#64748b" : n >= 0 ? "#047857" : "#b91c1c";
+
+  // Fallback if no stocks were parsed (e.g. degraded run status report)
+  if (parsed.stocks.length === 0) {
+    return `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock Intelligence - Alert</title></head>
+<body style="margin:0;padding:0;background:#f1f3f6;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f3f6;padding:24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04);">
+
+        <!-- Header -->
+        <tr><td style="background:#0f172a;padding:20px 22px;">
+          <table width="100%"><tr>
+            <td>
+              <div style="font:700 11px/1 ${FONT};color:#f87171;letter-spacing:2px;">SYSTEM ALERT</div>
+              <div style="margin-top:8px;font:600 20px/1.2 ${FONT};color:#ffffff;letter-spacing:-.3px;">Stock Intelligence</div>
+            </td>
+            <td align="right" style="font:500 12px/1.4 ${FONT};color:#94a3b8;">${escapeHtml(reportDate)}</td>
+          </tr></table>
+        </td></tr>
+
+        <!-- Alert Content -->
+        <tr><td style="padding:22px 22px 28px;">
+          <div style="font:700 10px/1 ${FONT};color:#ef4444;letter-spacing:2px;margin-bottom:12px;">STATUS REPORT</div>
+          <div style="font:400 14px/1.65 ${FONT};color:#334155;background:#fef2f2;border:1px solid #fee2e2;border-left:4px solid #ef4444;border-radius:8px;padding:16px;white-space:pre-wrap;">${escapeHtml(reportText)}</div>
+        </td></tr>
+
+        <!-- Footer -->
+        <tr><td style="padding:16px 22px;background:#fafbfc;border-top:1px solid #eef0f3;font:400 11px/1.55 ${FONT};color:#94a3b8;">
+          Generated automatically · Not investment advice · System diagnostic alert
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+  }
+
+  const marketPulse = parsed.marketPulse.join(' ');
+
+  const quotes = parsed.stocks.map(stock => {
+    let signal = "WAIT";
+    if (stock.action === "BUY") signal = "BUY";
+    else if (stock.action === "SELL") signal = "SELL";
+
+    let changePct = undefined;
+    if (stock.change) {
+      const parts = stock.change.split('/');
+      const d1Str = parts[0].trim().replace('%', '');
+      const val = parseFloat(d1Str);
+      if (!isNaN(val)) {
+        changePct = val;
+      }
+    }
+
+    let d5Change = '';
+    if (stock.change) {
+      const parts = stock.change.split('/');
+      if (parts.length > 1) {
+        d5Change = parts[1].trim();
+      }
+    }
+
+    let label = stock.price || '';
+    if (d5Change) {
+      label += ` (5D: ${d5Change})`;
+    }
+
+    let catalystContent = '';
+    if (stock.headline) {
+      catalystContent += `📰 ${stock.headline}\n\n`;
+    }
+    if (stock.read) {
+      catalystContent += `${stock.read}\n\n`;
+    }
+    if (stock.catalyst) {
+      catalystContent += `⚡ Catalyst: ${stock.catalyst}`;
+    }
+
+    return {
+      symbol: stock.ticker,
+      label: label.trim(),
+      changePct,
+      signal,
+      catalyst: catalystContent.trim()
+    };
+  });
+
+  let horizonNote = '';
+  if (parsed.watchpoints && parsed.watchpoints.length > 0) {
+    horizonNote = parsed.watchpoints.map(wp => `• ${wp.date}: ${wp.event}`).join('\n');
+  } else {
+    horizonNote = 'No known upcoming corporate actions or events in the next 7 days.';
+  }
+
+  const rows = quotes
+    .map((q) => {
+      const s = sigStyles(q.signal);
+      return `
+  <tr><td style="padding:0 18px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0;border:1px solid #eef0f3;border-left:3px solid ${s.bar};border-radius:10px;">
+      <tr>
+        <td style="padding:12px 14px;vertical-align:top;">
+          <div style="font:700 14px/1.2 ${FONT};color:#0f172a;letter-spacing:.2px;">
+            ${escapeHtml(q.symbol.replace(".NS", ""))}
+            <span style="font-weight:500;color:#94a3b8;font-size:11px;margin-left:6px;text-transform:uppercase;letter-spacing:.6px;">${escapeHtml(q.label)}</span>
+          </div>
+          <div style="margin-top:6px;font:400 13px/1.5 ${FONT};color:#475569;white-space:pre-wrap;">
+            ${escapeHtml(q.catalyst)}
+          </div>
+        </td>
+        <td align="right" style="padding:12px 14px;vertical-align:top;white-space:nowrap;">
+          <div style="font:600 13px/1.2 ${FONT};color:${changeColor(q.changePct)};">
+            ${fmtPct(q.changePct)}
+          </div>
+          <div style="margin-top:8px;display:inline-block;padding:4px 9px;border-radius:6px;background:${s.bg};color:${s.fg};font:700 10px/1 ${FONT};letter-spacing:1px;">
+            ${q.signal}
+          </div>
+        </td>
+      </tr>
+    </table>
+  </td></tr>`;
+    })
+    .join("");
+
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Stock Brief</title></head>
+<body style="margin:0;padding:0;background:#f1f3f6;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f3f6;padding:24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04);">
+
+        <!-- Header -->
+        <tr><td style="background:#0f172a;padding:20px 22px;">
+          <table width="100%"><tr>
+            <td>
+              <div style="font:700 11px/1 ${FONT};color:#60a5fa;letter-spacing:2px;">DAILY · BRIEF</div>
+              <div style="margin-top:8px;font:600 20px/1.2 ${FONT};color:#ffffff;letter-spacing:-.3px;">Stock Intelligence</div>
+            </td>
+            <td align="right" style="font:500 12px/1.4 ${FONT};color:#94a3b8;">${escapeHtml(reportDate)}</td>
+          </tr></table>
+        </td></tr>
+
+        <!-- Market Pulse -->
+        <tr><td style="padding:22px 22px 6px;">
+          <div style="font:700 10px/1 ${FONT};color:#2563eb;letter-spacing:2px;">MARKET PULSE</div>
+          <p style="margin:8px 0 16px;font:400 14px/1.6 ${FONT};color:#475569;">${escapeHtml(marketPulse)}</p>
+        </td></tr>
+
+        <!-- Divider -->
+        <tr><td style="padding:0 22px;"><div style="height:1px;background:#eef0f3;"></div></td></tr>
+
+        <!-- Watchlist -->
+        <tr><td style="padding:18px 22px 4px;">
+          <div style="font:700 10px/1 ${FONT};color:#2563eb;letter-spacing:2px;">WATCHLIST</div>
+        </td></tr>
+        ${rows}
+
+        <!-- Horizon -->
+        <tr><td style="padding:18px 22px 6px;">
+          <div style="font:700 10px/1 ${FONT};color:#2563eb;letter-spacing:2px;">7-DAY HORIZON</div>
+          <p style="margin:8px 0 0;font:400 13px/1.55 ${FONT};color:#475569;white-space:pre-wrap;">${escapeHtml(horizonNote)}</p>
+        </td></tr>
+
+        <!-- Footer -->
+        <tr><td style="margin-top:18px;padding:16px 22px;background:#fafbfc;border-top:1px solid #eef0f3;font:400 11px/1.55 ${FONT};color:#94a3b8;">
+          Generated automatically · Not investment advice · Signals are heuristic
+        </td></tr>
+      </table>
+
+      <div style="max-width:560px;padding:14px 8px;font:400 11px/1.5 ${FONT};color:#94a3b8;text-align:center;">
+        You're receiving this because you're on the daily brief list.
+      </div>
+    </td></tr>
+  </table>
+</body></html>`;
 }
 
 module.exports = { buildGeminiPrompt, generateReport, renderHtml };
