@@ -9,7 +9,7 @@ A daily report on your existing holdings, using the latest trading session and t
 ```
 [ Stage 1: Raw Collection ]
   │  • Yahoo Finance daily chart bars for each holding
-  │  • Separate macro quotes and Google News RSS macro headlines
+  │  • Recent company headlines plus separate macro quotes and headlines
   ▼
 [ Stage 2: Normalization ]
   │  • Missing numeric values remain null; valid zeros are preserved
@@ -24,7 +24,7 @@ A daily report on your existing holdings, using the latest trading session and t
   │  • Attach warnings for unavailable inputs
   ▼
 [ LLM Synthesis ]
-  │  • Trading-only stock observations; separate macro summary
+  │  • Trading-only stock observations; significant news in Possible Drivers
   │  • Describes recent trading: STRENGTHENING, WEAKENING, MIXED, UNAVAILABLE
   ▼
 [ Output & Storage ]
@@ -33,7 +33,7 @@ A daily report on your existing holdings, using the latest trading session and t
   • Local HTML/JSON snapshots in reports/
 ```
 
-Stock collection fetches daily trading bars only. Yahoo's one-month response supplies enough sessions around weekends and holidays; only the latest six timestamp-aligned bars are retained. Macro news continues to use a separate two-day query and the first 12 items.
+Stock collection fetches daily trading bars and a two-day company-news feed. Yahoo's one-month response supplies enough sessions around weekends and holidays; only the latest six timestamp-aligned bars are retained. News never changes a stock's trading observation. The report includes it only in a separate **Possible Drivers** section when a clearly significant company event, or a directly relevant parent, subsidiary, rival, customer, or supplier event, is identified. Macro news uses its own two-day query and the first 12 items.
 
 Collector quality checks measure trading-data availability: PASS requires a price, daily and five-session changes, session and prior-five ranges, and a volume comparison. Missing fields produce PARTIAL with specific warnings; an unexpected processing exception produces DEGRADED. These checks do not validate source accuracy or enforce the LLM's output format.
 
@@ -43,21 +43,16 @@ Collector quality checks measure trading-data availability: PASS requires a pric
 
 ```
   ┌─────────────────────────┐
-  │   Cloudflare Worker     │  Target triggers: 7:00, 7:10, 7:20 AM IST (Mon–Fri)
+  │ Local scheduler or UI   │  npm start or npm run dashboard
   └────────────┬────────────┘
-               │ GET /api/cron-trigger (wakes container)
-               ▼
-  ┌─────────────────────────┐
-  │ Render Web Service      │  Runs dashboard-server.js & Admin UI
-  │ (or Local / Docker / VM)│  Spawns: node index.js --now
-  └────────────┬────────────┘
+               │
                │
        ┌───────┴──────────────────────────────┐
        │                                      │
        ▼                                      ▼
-  🍃 MongoDB Atlas                      🌐 Market Data & News
+  🍃 MongoDB Atlas                      🌐 Company & Market Data
   • stock_intelligence_data             • Yahoo Finance (Daily bars & macro quotes)
-    - stocks_config (Holdings)          • Google News RSS (Macro news)
+    - stocks_config (Holdings)          • Google News RSS (Company + macro news)
     - app_config (Runtime settings)
   • stock_intelligence_reports
     - daily_reports (Report archives)
@@ -67,7 +62,7 @@ Collector quality checks measure trading-data availability: PASS requires a pric
                        ▼
             ┌─────────────────────┐
             │      LLM Engine     │  Describes recent stock trading;
-            │ (Gemini / OpenAI)   │  summarizes macro context separately
+            │ (Gemini / OpenAI)   │  filters news into Possible Drivers
             └──────────┬──────────┘
                        │
                        ▼
@@ -78,9 +73,7 @@ Collector quality checks measure trading-data availability: PASS requires a pric
             └─────────────────────┘
 ```
 
-Configure the actual trigger schedules in Cloudflare. The server acknowledges the trigger before the child process finishes, so a successful trigger response does not confirm report delivery.
-
-The report pipeline does not read exposure terms. The admin dashboard retains its existing exposure-management tools for compatibility with the separate project that maintains those records.
+The dashboard listens only on `127.0.0.1`. Its manual trigger starts the pipeline locally and acknowledges the request before the child process finishes.
 
 ---
 
@@ -89,8 +82,8 @@ The report pipeline does not read exposure terms. The admin dashboard retains it
 | Layer | Service / Technology | Purpose |
 |---|---|---|
 | **Runtime** | Node.js (ES6+) | Core 4-stage pipeline execution |
-| **Hosting** | Render / VPS / Docker / Local | Webhook server & CLI bot |
-| **Scheduler** | Cloudflare Worker / node-cron | External triggers or a local scheduled process |
+| **Runtime location** | Local computer | Dashboard, scheduler, and pipeline |
+| **Scheduler** | node-cron | Local scheduled runs |
 | **Database** | MongoDB Atlas (Dual-DB Layout) | Watchlist (`_data`) and historical reports (`_reports`) |
 | **Admin UI** | Vanilla HTML / CSS / JS | `public/dashboard.html`, served at `/` by the Node.js server |
 | **Market Data** | Yahoo Finance (v8 chart) | Daily price and volume bars; availability varies |
@@ -125,7 +118,6 @@ MONGODB_REPORTS_DB_NAME=stock_intelligence_reports
 PORT=3000
 CRON_SCHEDULE=0 7 * * 1-5
 TIMEZONE=Asia/Kolkata
-ADMIN_TOKEN=your-secret-admin-token
 
 # Email Dispatch
 RESEND_API_KEY=re_your_resend_api_key
@@ -160,8 +152,8 @@ Only `.xlsx` files are supported. The importer reads the first worksheet, with c
 | `ticker` | Required. A ticker such as `TATASTEEL.NS`; trimmed and converted to uppercase. |
 | `active` | Required for every stock. `TRUE` / `FALSE`; also accepts `YES` / `NO` or `1` / `0`. |
 | `simple` | Optional company name; fallback for the full name displayed on report cards when the provider name is unavailable. |
-| `query` | Optional saved field for compatibility; not used by the trading report. |
-| `aliases` | Optional comma-separated saved aliases; not used by the trading report. |
+| `query` | Optional company-news search phrase. Use the company name and distinguishing terms when the name is ambiguous. |
+| `aliases` | Optional comma-separated company names or abbreviations used as fallback news-search terms. |
 | `sector_summary` | Optional saved sector description; not used by the trading report. |
 
 Every run inserts new tickers and updates matching tickers. Set `active` to `FALSE` to deactivate a stock or `TRUE` to reactivate it. Stocks missing from Excel remain unchanged; no stocks are deleted. Changing a ticker creates a new stock, so deactivate the old ticker separately.
@@ -170,13 +162,13 @@ If an optional column is omitted, existing values for that field are preserved. 
 
 Invalid rows, unknown headers, empty workbooks, and duplicate tickers (including across files) stop the entire import before any database connection or write. The importer reports file/row errors and a count of inserted, updated, and unchanged stocks. Database failures during writing can leave earlier updates applied; fix the connection and rerun the import.
 
-**Only `stocks_config` is updated.** Exposure terms, `app_config`, and report archives are untouched. Local Excel files under `data/` are ignored by Git.
+**Only `stocks_config` is updated.** Runtime settings and report archives are untouched. Local Excel files under `data/` are ignored by Git.
 
 ### 4. Configure the report generator
 
 For an existing installation, keep your current configuration. For a new installation, use the admin dashboard's configuration panel or MongoDB to add `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` to `app_config` as `{ key, value }` documents. The base URL must support `/chat/completions` requests. Setting these only in `.env` does not configure the report generator. Email settings use MongoDB values with environment fallbacks.
 
-Optional fallback tiers use `LLM_FALLBACK_1_MODEL` / `LLM_FALLBACK_2_MODEL`, with corresponding `_API_KEY` and `_BASE_URL` settings. Missing fallback credentials and URLs inherit the primary values. Restart a long-running local scheduler after changing runtime configuration; each hosted child-process run loads it afresh.
+Optional fallback tiers use `LLM_FALLBACK_1_MODEL` / `LLM_FALLBACK_2_MODEL`, with corresponding `_API_KEY` and `_BASE_URL` settings. Missing fallback credentials and URLs inherit the primary values. Restart a long-running local scheduler after changing runtime configuration.
 
 ### 5. Run the Pipeline
 
@@ -200,7 +192,7 @@ npm run dashboard
 npm start
 ```
 
-`npm run dashboard` does not start the local cron scheduler. Use external triggers for the hosted server or `npm start` for local scheduling. The GitHub Actions workflows currently support manual wake-and-trigger requests.
+`npm run dashboard` starts the localhost dashboard and manual trigger server. It does not start the local cron scheduler; use `npm start` for local scheduling. The manual trigger uses a same-origin POST request to reduce unwanted browser-triggered LLM usage.
 
 `npm run test-email` tests the full live pipeline: load MongoDB configuration and active stocks, fetch market data/news, calculate metrics, generate a fresh LLM report, write local and MongoDB archives, and send a real email to the configured recipients with `[LOCAL TEST]` in the subject. It uses the same configuration as normal runs. No prior dry run or saved report is required.
 
@@ -208,13 +200,13 @@ The command prints PASS, WARN (data-quality limitations), or FAIL. Missing macro
 
 The root `index.html` can be hosted on GitHub Pages without a build step. The admin dashboard and pipeline require a Node.js server and do not run on GitHub Pages.
 
-The admin page is `public/dashboard.html`, served at `http://localhost:3000/` by `npm run dashboard`. The root `index.html` is the public project overview, not the admin page. Your filled holdings file lives at `data/watchlist.xlsx`; the blank reusable workbook remains in `templates/`. Generated reports belong in `reports/` and are ignored by Git.
+The admin page is `public/dashboard.html`, served only on `127.0.0.1` at `http://localhost:3000/` by `npm run dashboard`. It has no login token because it is local-only and cannot be reached from other devices. The root `index.html` is the public project overview, not the admin page. Your filled holdings file lives at `data/watchlist.xlsx`; the blank reusable workbook remains in `templates/`. Generated reports belong in `reports/` and are ignored by Git.
 
 ---
 
 ## Trading Observations
 
-The Excel Stocks sheet represents existing holdings. Stock sections use only the latest trading session and the previous five sessions of price and volume data. The five-session change compares the latest price with the close five sessions earlier. Company news, fundamentals, exposure themes, and older history are excluded from the stock prompt. The macro section remains unchanged.
+The Excel Stocks sheet represents existing holdings. Stock cards use only the latest trading session and the previous five sessions of price and volume data. The five-session change compares the latest price with the close five sessions earlier. Company news cannot change these observations. A separate **Possible Drivers** section includes only clearly significant recent company events or directly relevant events involving a named parent, subsidiary, rival, customer, or supplier. If none qualifies, the section says so. The macro section remains separate.
 
 | Observation | Meaning |
 |---|---|

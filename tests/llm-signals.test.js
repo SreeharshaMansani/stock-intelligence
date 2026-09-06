@@ -55,23 +55,27 @@ test('observations describe direction without assigning trading instructions', (
   assert.equal(describeTrading({}), 'UNAVAILABLE');
 });
 
-test('stock prompt excludes non-trading inputs and preserves macro content', () => {
+test('stock prompt excludes obsolete inputs, includes company news separately, and preserves macro content', () => {
   const item = { stock: 'DEMO.NS', trading: tradingContext(chart()),
     fundamentals: { secret: 'FUNDAMENTAL_SENTINEL' }, news: [{ title: 'NEWS_SENTINEL' }],
-    exposures: ['EXPOSURE_SENTINEL'], metrics: { old: 'LONG_HISTORY_SENTINEL' } };
+    metrics: { old: 'LONG_HISTORY_SENTINEL' }, company_news: [{ title: 'MATERIAL_EVENT', source: 'Example' }] };
   const args = { stocks: [item], macroMarketsText: 'Original macro markets', macroNewsText: 'Original macro news' };
   const prompt = buildReportPrompt(args).prompt;
-  for (const text of ['FUNDAMENTAL_SENTINEL', 'NEWS_SENTINEL', 'EXPOSURE_SENTINEL', 'LONG_HISTORY_SENTINEL', 'Required action:', 'DECISION_MODEL']) assert.ok(!prompt.includes(text));
+  for (const text of ['FUNDAMENTAL_SENTINEL', 'NEWS_SENTINEL', 'LONG_HISTORY_SENTINEL', 'Required action:', 'DECISION_MODEL']) assert.ok(!prompt.includes(text));
   assert.ok(prompt.includes('Original macro markets\n\nOriginal macro news'));
+  assert.ok(prompt.includes('COMPANY_NEWS: [{"title":"MATERIAL_EVENT","source":"Example"}]'));
+  assert.ok(prompt.includes('## Possible Drivers'));
   assert.match(prompt, /OBSERVATION: STRENGTHENING/);
   assert.equal(buildReportPrompt({ ...args, stocks: [{ ...item, fundamentals: {}, news: [] }] }).prompt, prompt);
 });
 
-test('HTML presents descriptive observations, session context, and levels', () => {
-  const html = renderHtml('## Market Pulse\nOriginal macro summary\n## Stocks\n**DEMO.NS** — ₹110 (+1.85% / +10%) — **[STRENGTHENING]**\n_Session: 2026-09-04; volume: 600, 2x prior-five average_\n→ Both observed moves are positive.\nLevels: Prior-five low ₹98 and high ₹110; observed range boundaries.', '2026-09-05');
+test('HTML presents descriptive observations, session context, levels, and separate possible drivers', () => {
+  const html = renderHtml('## Market Pulse\nOriginal macro summary\n## Stocks\n**DEMO.NS** — ₹110 (+1.85% / +10%) — **[STRENGTHENING]**\n_Session: 2026-09-04; volume: 600, 2x prior-five average_\n→ Both observed moves are positive.\nLevels: Prior-five low ₹98 and high ₹110; observed range boundaries.\n## Possible Drivers\n- **DEMO.NS** — Won a material order — Example: may affect near-term business activity.', '2026-09-05');
   assert.match(html, /Original macro summary/);
   assert.match(html, /STRENGTHENING/);
   assert.match(html, /Levels to watch:/);
   assert.match(html, /Prior-five low ₹98/);
+  assert.match(html, /POSSIBLE DRIVERS/);
+  assert.match(html, /Won a material order/);
   assert.ok(!/>BUY<|>HOLD<|>SELL<|Catalyst:|DECISION HEATMAP/.test(html));
 });

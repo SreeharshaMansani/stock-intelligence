@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function loadStock(get) {
-  const context = { module: { exports: {} }, require: name => name === './trading' ? require('../src/trading') : ({ get }), console,
+function loadStock(get, fetchCompanyNews = async () => ({ articles: [], diagnostic: null })) {
+  const context = { module: { exports: {} }, require: name => name === './trading' ? require('../src/trading')
+    : name === './companyNews' ? { fetchCompanyNews } : ({ get }), console,
     setTimeout: callback => { callback(); } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/stock.js'), 'utf8'), context);
   return context.module.exports;
@@ -49,6 +50,16 @@ test('temporary failures retry and a complete trading window passes without non-
   assert.equal(result.full_name, 'Company Limited');
   assert.equal(result.fundamentals, undefined);
   assert.equal(result.news, undefined);
+  assert.deepEqual(result.company_news, []);
+});
+
+test('company headlines remain separate from trading calculations', async () => {
+  const articles = [{ title: 'Company wins a material order', source: 'Example', published_at: null, link: null }];
+  const result = await loadStock(mockProvider(() => chartResponse()), async () => ({ articles, diagnostic: null }))
+    .processStock({ stock: 'DEMO.NS', simple: 'Demo Limited' });
+  assert.equal(result.quality_gate.status, 'PASS');
+  assert.equal(result.trading.price, 38);
+  assert.deepEqual(result.company_news, articles);
 });
 
 test('invalid symbols do not retry and identify the source failure', async () => {

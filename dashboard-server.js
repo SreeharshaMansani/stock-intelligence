@@ -8,17 +8,11 @@ const { spawn } = require('child_process');
 require('dotenv').config();
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+const HOST = '127.0.0.1';
 
 let lastRunDate = null;
 
 const { getReportsDb, getDb } = require('./src/mongoClient');
-
-function isAuthorized(req) {
-  if (!ADMIN_TOKEN) return true; // no token configured = open access
-  const auth = req.headers['authorization'] || '';
-  return auth === `Bearer ${ADMIN_TOKEN}`;
-}
 
 function parseBody(req) {
   return new Promise((resolve, reject) => {
@@ -33,7 +27,7 @@ function parseBody(req) {
 }
 
 function json(res, data, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+  res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(data));
 }
 
@@ -54,17 +48,6 @@ function parseUrl(url) {
 }
 
 const server = http.createServer(async (req, res) => {
-  // CORS preflight
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    });
-    res.end();
-    return;
-  }
-
   const { pathname, params } = parseUrl(req.url);
   console.log(`[HTTP] ${req.method} ${pathname}`);
 
@@ -81,14 +64,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (pathname === '/wake' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('awake');
-    return;
-  }
-
-  // Pipeline trigger (Cloudflare Worker calls this — no auth)
-  if (pathname === '/api/cron-trigger' && req.method === 'GET') {
+  // Local manual pipeline trigger.
+  if (pathname === '/api/cron-trigger' && req.method === 'POST') {
     const isForce = params.force === 'true';
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
@@ -110,12 +87,6 @@ const server = http.createServer(async (req, res) => {
     const child = spawn(command, ['index.js', '--now'], { stdio: 'inherit', cwd: process.cwd() });
     child.on('error', (err) => console.error('[Cron-Trigger] Failed:', err.message));
     return;
-  }
-
-  if (pathname.startsWith('/api/') && pathname !== '/api/cron-trigger') {
-    if (!isAuthorized(req)) {
-      return error(res, 'Unauthorized. Set Authorization: Bearer <ADMIN_TOKEN>', 401);
-    }
   }
 
   try {
@@ -166,36 +137,6 @@ const server = http.createServer(async (req, res) => {
       const db = await getDb();
       await db.collection('stocks_config').updateOne({ ticker }, { $set: { active: false } });
       return json(res, { ok: true, deactivated: ticker });
-    }
-
-    if (pathname === '/api/exposures' && req.method === 'GET') {
-      const db = await getDb();
-      const ticker = params.ticker || null;
-      const filter = ticker ? { ticker } : {};
-      const exposures = await db.collection('exposures').find(filter).sort({ ticker: 1 }).toArray();
-      return json(res, { exposures });
-    }
-
-    if (pathname === '/api/exposures' && req.method === 'POST') {
-      const body = await parseBody(req);
-      if (!body.ticker || !body.exposure_term) return error(res, 'ticker and exposure_term are required');
-      const db = await getDb();
-      const doc = { ticker: body.ticker.trim(), exposure_term: body.exposure_term.trim() };
-      await db.collection('exposures').insertOne(doc);
-      return json(res, { ok: true, exposure: doc }, 201);
-    }
-
-    const expMatch = pathname.match(/^\/api\/exposures\/(.+)$/);
-    if (expMatch && req.method === 'DELETE') {
-      const { ObjectId } = require('mongodb');
-      const id = expMatch[1];
-      const db = await getDb();
-      try {
-        await db.collection('exposures').deleteOne({ _id: new ObjectId(id) });
-      } catch {
-        return error(res, 'Invalid exposure ID', 400);
-      }
-      return json(res, { ok: true, deleted: id });
     }
 
     if (pathname === '/api/runs' && req.method === 'GET') {
@@ -254,11 +195,10 @@ const server = http.createServer(async (req, res) => {
   res.end('Not Found');
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log('═'.repeat(60));
-  console.log(`Stock Intelligence API Server at http://localhost:${PORT}`);
+  console.log(`Stock Intelligence local server at http://localhost:${PORT}`);
   console.log(`  Admin Dashboard : http://localhost:${PORT}/`);
-  console.log(`  Health Check    : http://localhost:${PORT}/wake`);
-  console.log(`  Cron Trigger    : http://localhost:${PORT}/api/cron-trigger`);
+  console.log(`  Manual Trigger  : Dashboard button (POST /api/cron-trigger)`);
   console.log('═'.repeat(60));
 });

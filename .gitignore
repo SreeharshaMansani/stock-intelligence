@@ -28,7 +28,7 @@ Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
-.agents/
+AGENTS.md
 scratch/
 test.txt
 *.docx

@@ -45,13 +45,14 @@ ${macroNewsText}`,
     const trading = item.trading || {};
     return `=== STOCK: ${item.stock} ===
 OBSERVATION: ${describeTrading(trading)}
-TRADING_DATA: ${JSON.stringify(trading)}`;
+TRADING_DATA: ${JSON.stringify(trading)}
+COMPANY_NEWS: ${JSON.stringify(item.company_news || [])}`;
   });
 
   const prompt = `You are writing a daily stock report for an Indian investor. Every listed stock is an existing holding. Describe recent trading clearly; do not give instructions to buy, hold, sell, add, trim, or exit.
 
 === STOCK SECTION RULES ===
-- Use ONLY each stock's supplied TRADING_DATA: the latest trading session and the previous five trading sessions. No fundamentals, company news, macro explanations, exposure themes, previous reports, or longer price history may influence stock observations.
+- Use ONLY each stock's supplied TRADING_DATA to write its four-line stock card. Company news, macro explanations, previous reports, and longer price history must not influence OBSERVATION or the card's trading interpretation.
 - Copy OBSERVATION exactly. STRENGTHENING means both daily and five-session changes are positive; WEAKENING means both are negative; MIXED means flat or conflicting moves. These describe observed changes, not predictions or investment suitability. UNAVAILABLE means price or either change is missing; still show any available context.
 - Five-session change compares the latest price with the close five sessions earlier. Volume compares the latest session with the average of the previous five sessions. If session_status is IN_PROGRESS, label volume as partial and do not interpret it as weak full-day activity.
 - Show the supplied session date. Say latest available session, not today's trading, when the date differs from the report date.
@@ -59,6 +60,7 @@ TRADING_DATA: ${JSON.stringify(trading)}`;
 - Levels to watch are the supplied prior_five_low and prior_five_high. Explain them as the previous five sessions' observed range boundaries, not guaranteed support/resistance, sell prices, targets, or stop losses. If missing, say unavailable. Do not calculate other levels.
 - Do not infer the reader's profit, purchase price, holding horizon, position size, or investment goals. No 1-4 week forecasts or confidence scores.
 - Plain, concise tone. Explain what moved, how volume compares, and where price sits relative to the observed range. A move beyond a boundary is an observation, not a prediction.
+- POSSIBLE DRIVERS RULES: Use COMPANY_NEWS only in the separate Possible Drivers section. Include a story only when it describes a clearly significant company event or explicitly identifies a parent, subsidiary, rival, customer, or supplier event with a direct likely effect on the holding. Omit routine commentary, generic market stories, price-only articles, predictions, tips, and unclear relationships. State the named relationship and likely relevance without claiming causation. Do not change OBSERVATION because of news. If no story qualifies, write one bullet saying no clearly significant company or related-company driver was found.
 
 DATE: ${today}
 
@@ -82,6 +84,9 @@ For EACH unique stock, output EXACTLY 4 lines:
 _Session: {date or N/A}; {latest available or in progress}; high/low: ₹{session_high or N/A}/₹{session_low or N/A}; volume: {session_volume or N/A}, {volume_vs_prior_five_average or N/A}x prior-five average_
 → {One sentence, max 40 words, describing recent price movement and volume using confirmed trading data only; mention material missing data}
 Levels: {Prior-five low ₹{prior_five_low or N/A} and high ₹{prior_five_high or N/A}; explain these are observed range boundaries to watch, not sell targets. Max 40 words}
+
+## Possible Drivers
+- **{STOCK}** — {significant headline} — {source}: {why it may matter, including the explicitly named relationship when it concerns another company; max 35 words}
 `;
 
   return { prompt, _degraded: false };
@@ -155,7 +160,7 @@ async function generateReport(prompt) {
 
 function renderHtml(reportText, reportDate, stocks = []) {
   const stockNames = new Map(stocks.map(stock => [stock.stock || stock.ticker, stock.full_name || stock.simple || '']));
-  const sections = { marketPulse: [], stocks: [] };
+  const sections = { marketPulse: [], stocks: [], drivers: [] };
   let currentSection = '';
   const lines = reportText.split('\n').map(line => line.trim()).filter(Boolean);
   for (let i = 0; i < lines.length; i++) {
@@ -163,7 +168,8 @@ function renderHtml(reportText, reportDate, stocks = []) {
     if (line.startsWith('## ')) {
       const title = line.substring(3).toLowerCase();
       currentSection = title.includes('pulse') ? 'marketPulse'
-        : title.includes('stocks') ? 'stocks' : '';
+        : title.includes('stocks') ? 'stocks'
+          : title.includes('possible drivers') ? 'drivers' : '';
       continue;
     }
     if (currentSection === 'marketPulse') {
@@ -179,7 +185,8 @@ function renderHtml(reportText, reportDate, stocks = []) {
         levels: (lines[i + 3] || '').replace(/^Levels:\s*/i, '').replace(/^\*|\*$/g, '').trim()
       });
       i += 3;
-
+    } else if (currentSection === 'drivers') {
+      sections.drivers.push(line.replace(/^[-•*]\s*/, '').trim());
     }
   }
 
@@ -244,6 +251,7 @@ function renderHtml(reportText, reportDate, stocks = []) {
       </td></tr></table>
     </td></tr>`;
   }).join('');
+  const drivers = sections.drivers.map(driver => `<li style="margin:0 0 8px;${wrap}">${esc(driver).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</li>`).join('');
 
   const content = sections.stocks.length ? `
     <tr><td class="content-pad" style="padding:18px 16px 8px;">
@@ -265,6 +273,12 @@ function renderHtml(reportText, reportDate, stocks = []) {
     </td></tr>
     <tr><td class="content-pad" style="padding:10px 16px 4px;"><h2 style="margin:0;${label}color:#526176;">DETAILED STOCK ANALYSIS</h2></td></tr>
     ${cards}
+    ${drivers ? `<tr><td class="content-pad" style="padding:12px 16px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:#f8fafc;border:1px solid #dbe5f0;border-radius:12px;"><tr><td style="padding:14px;${wrap}">
+        <h2 style="margin:0 0 9px;${label}color:#526176;">POSSIBLE DRIVERS</h2>
+        <ul style="margin:0;padding-left:18px;font:400 14px/1.55 ${FONT};color:#334155;">${drivers}</ul>
+      </td></tr></table>
+    </td></tr>` : ''}
     <tr><td style="height:10px;"></td></tr>` : `<tr><td class="content-pad" style="padding:18px 16px;${wrap}">
       <h2 style="margin:0 0 10px;font:700 18px/1.4 ${FONT};color:#be123c;">Report status</h2>
       <div style="padding:14px;background:#fff1f2;border:1px solid #fecdd3;border-radius:10px;font:400 15px/1.6 ${FONT};color:#334155;white-space:pre-wrap;${wrap}">${esc(reportText)}</div>

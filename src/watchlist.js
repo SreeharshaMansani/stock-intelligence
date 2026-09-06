@@ -19,6 +19,8 @@ async function buildStockUniverse() {
     return {
       stock: ticker,
       simple: doc.simple || '',
+      query: doc.query || '',
+      aliases: Array.isArray(doc.aliases) ? doc.aliases : [],
     };
   });
 

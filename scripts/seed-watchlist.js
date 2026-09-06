@@ -141,7 +141,7 @@ async function main(args = process.argv.slice(2)) {
     const db = await getDataDb();
     const result = await importStocks(db, stocks);
     console.log(`Import complete: ${result.upsertedCount} inserted, ${result.modifiedCount} updated, ${result.matchedCount - result.modifiedCount} unchanged.`);
-    console.log('Stocks absent from Excel, exposures, and app_config were left unchanged.');
+    console.log('Stocks absent from Excel and runtime settings were left unchanged.');
   } finally {
     await closeClient();
   }

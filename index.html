@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Daily Stock Intelligence</title>
-  <meta name="description" content="A daily report on your holdings: recent price and volume observations, levels to watch, and a separate macro summary.">
+  <meta name="description" content="A daily report on your holdings: recent trading observations, levels to watch, significant possible drivers, and a separate macro summary.">
   <meta property="og:title" content="Daily Stock Intelligence">
   <meta property="og:description" content="Recent trading in your holdings, observed price levels, and the macro backdrop. One daily brief.">
   <meta property="og:type" content="website">
@@ -107,28 +107,28 @@
     <div class="hero">
       <div class="eyebrow">Daily market research · Indian equities</div>
       <h1>Your holdings.<br><span>One clear daily brief.</span></h1>
-      <p>A daily report on the stocks you own. Each stock card describes the latest trading session and the previous five sessions, with price changes, volume, and levels to watch. A separate market summary covers the macro backdrop.</p>
+      <p>A daily report on the stocks you own. Each stock card describes the latest trading session and the previous five sessions, with price changes, volume, and levels to watch. Significant company news appears separately as possible drivers.</p>
       <div class="tags"><span>Scheduled weekday runs</span><span>Data quality checks</span><span>AI provider fallbacks</span><span>HTML email reports</span></div>
     </div>
 
     <section id="pipeline" aria-labelledby="pipeline-title">
       <div class="section-top"><div class="eyebrow">The pipeline</div><h2 id="pipeline-title">From raw data to useful context</h2><p>Each stock passes through four stages before the report is generated.</p></div>
       <ol class="pipeline">
-        <li><span class="step">01 / COLLECT</span><h3>Gather the inputs</h3><p>Yahoo Finance supplies daily price and volume bars for the stock report. Macro quotes and headlines supply the separate market summary.</p></li>
+        <li><span class="step">01 / COLLECT</span><h3>Gather the inputs</h3><p>Yahoo Finance supplies daily price and volume bars. Recent company headlines are collected separately, alongside macro quotes and headlines.</p></li>
         <li><span class="step">02 / NORMALIZE</span><h3>Make data consistent</h3><p>Align price and volume by session timestamp. Use the latest session plus five previous sessions, keeping missing values unavailable and valid zeros intact.</p></li>
         <li><span class="step">03 / CALCULATE</span><h3>Add measurable context</h3><p>Calculate daily and five-session price changes, the prior-five high and low, and latest volume relative to the previous five sessions’ average.</p></li>
         <li><span class="step">04 / ASSESS</span><h3>Flag the gaps</h3><p>Mark missing price or period changes as UNAVAILABLE. Show any remaining context and identify partial-session volume without treating it as full-day activity.</p></li>
       </ol>
-      <p class="note"><strong>Then, AI synthesis:</strong> stock observations use only recent trading data. Macro quotes and news remain in the market summary. A primary provider and up to two fallback tiers generate the research brief.</p>
+      <p class="note"><strong>Then, AI synthesis:</strong> stock observations use only recent trading data. Clearly significant company or directly related-company events may appear in a separate Possible Drivers section. A primary provider and up to two fallback tiers generate the research brief.</p>
     </section>
 
     <section aria-labelledby="flow-title">
-      <div class="section-top"><div class="eyebrow">How it runs</div><h2 id="flow-title">A scheduled research workflow</h2><p>The external scheduler starts a run on the backend. The pipeline handles collection, analysis, storage, and delivery.</p></div>
+      <div class="section-top"><div class="eyebrow">How it runs</div><h2 id="flow-title">A local research workflow</h2><p>The local scheduler or dashboard starts a run. The pipeline handles collection, analysis, storage, and delivery.</p></div>
       <div class="architecture">
-        <div class="route" aria-label="Cloudflare scheduler triggers the Node server, which starts the research pipeline">
-          <div class="node">Cloudflare Worker<small>Scheduled trigger &amp; retries</small></div>
+        <div class="route" aria-label="The local scheduler or dashboard starts the research pipeline">
+          <div class="node">Local scheduler or UI<small>Scheduled or manual run</small></div>
           <span class="arrow" aria-hidden="true">→</span>
-          <div class="node">Node.js server<small>Render or another host</small></div>
+          <div class="node">Node.js server<small>Localhost only</small></div>
           <span class="arrow" aria-hidden="true">→</span>
           <div class="node primary">Research pipeline<small>Collect · analyze · deliver</small></div>
         </div>
@@ -169,7 +169,7 @@
       <dl class="stack">
         <div><dt><span class="stack-mark" aria-hidden="true">JS</span>Runtime &amp; server</dt><dd>Node.js</dd></div>
         <div><dt><span class="stack-mark" aria-hidden="true">DB</span>Configuration &amp; archives</dt><dd>MongoDB</dd></div>
-        <div><dt><span class="stack-mark" aria-hidden="true">CRON</span>Scheduling</dt><dd>Cloudflare Worker / local cron</dd></div>
+        <div><dt><span class="stack-mark" aria-hidden="true">CRON</span>Scheduling</dt><dd>Local node-cron</dd></div>
         <div><dt><span class="stack-mark" aria-hidden="true">DATA</span>Market data</dt><dd>Yahoo Finance</dd></div>
         <div><dt><span class="stack-mark" aria-hidden="true">RSS</span>Macro news</dt><dd>Google News RSS</dd></div>
         <div><dt><span class="stack-mark" aria-hidden="true">AI</span>Analysis</dt><dd>Compatible LLM API + fallbacks</dd></div>

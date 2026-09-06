@@ -3,6 +3,7 @@
 
 const axios = require('axios');
 const { tradingContext } = require('./trading');
+const { fetchCompanyNews } = require('./companyNews');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 // Verified provider symbols; retain the configured key for holdings and report history.
@@ -43,17 +44,19 @@ function sourceFailure(source, result, value) {
 async function collectRawStockData(stockConfig) {
   const resolvedTicker = resolveTicker(stockConfig.stock);
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(resolvedTicker)}?interval=1d&range=1mo`;
-  const [result] = await Promise.allSettled([
+  const [result, newsResult] = await Promise.allSettled([
     requestData(url, { headers: { 'User-Agent': UA }, timeout: 25000 }),
+    fetchCompanyNews(stockConfig),
   ]);
   const rawChart = result.status === 'fulfilled' ? result.value.data?.chart?.result?.[0] : null;
+  const news = newsResult.status === 'fulfilled' ? newsResult.value : { articles: [], diagnostic: 'Company news: collection failed' };
   return {
-    stockConfig, rawChart, resolvedTicker,
-    diagnostics: [sourceFailure('Yahoo price', result, rawChart)].filter(Boolean),
+    stockConfig, rawChart, resolvedTicker, news: news.articles,
+    diagnostics: [sourceFailure('Yahoo price', result, rawChart), news.diagnostic].filter(Boolean),
   };
 }
 
-function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics }) {
+function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics, news }) {
   const meta = rawChart?.meta || {};
   const trading = tradingContext(rawChart);
   return {
@@ -61,13 +64,14 @@ function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics
     ticker: stockConfig.stock,
     full_name: meta.longName || stockConfig.simple || meta.shortName || null,
     resolved_ticker: resolvedTicker,
-    data_sources: { price: 'Yahoo Finance', diagnostics },
+    data_sources: { price: 'Yahoo Finance', news: 'Google News RSS', diagnostics },
     price: {
       current_price: trading.price,
       currency: meta.currency || 'INR',
       status: trading.price != null ? 'ok' : 'unavailable',
     },
     trading,
+    company_news: news,
     timestamps: { collected_at: new Date().toISOString() },
   };
 }
@@ -106,6 +110,7 @@ async function processStock(stockConfig) {
       full_name: stockConfig.simple || null,
       price: { current_price: null, status: 'failed' },
       trading: tradingContext(null),
+      company_news: [],
       quality_gate: { status: 'DEGRADED', has_price: false, warnings: [`Fatal collection failure: ${err.message}`] },
     };
   }
