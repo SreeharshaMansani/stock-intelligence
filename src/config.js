@@ -21,13 +21,11 @@ async function loadConfig() {
   return _configCache;
 }
 
-
 function getConfig(key, defaultValue) {
   if (!_configCache) {
     throw new Error('[Config] loadConfig() must be called before getConfig().');
   }
   return _configCache.get(key) ?? defaultValue;
 }
-
 
 module.exports = { loadConfig, getConfig };

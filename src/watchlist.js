@@ -1,7 +1,6 @@
 'use strict';
 
 const { getDb } = require('./mongoClient');
-const { getExposuresMap } = require('./exposures');
 
 
 async function buildStockUniverse() {
@@ -14,20 +13,12 @@ async function buildStockUniverse() {
     throw new Error('[Watchlist] No active stocks found in MongoDB stocks_config collection.');
   }
 
-  const expMap = await getExposuresMap();
-
   const universe = docs.map(doc => {
     const ticker = (doc.ticker || '').trim();
-    const exposures = expMap[ticker] || [];
 
     return {
       stock: ticker,
       simple: doc.simple || '',
-      query: doc.query || '',
-      aliases: Array.isArray(doc.aliases) ? doc.aliases : [],
-      sector_summary: doc.sector_summary || '',
-      exposures,
-      exposure_source: exposures.length > 0 ? 'mongodb' : 'empty',
     };
   });
 

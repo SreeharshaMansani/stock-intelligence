@@ -2,6 +2,7 @@
 
 const axios = require('axios');
 const { getConfig } = require('./config');
+const { describeTrading } = require('./trading');
 
 async function callWithRetry(fn, retries = 3, delayMs = 2000) {
   for (let attempt = 1; attempt <= retries; attempt++) {
@@ -20,12 +21,10 @@ async function callWithRetry(fn, retries = 3, delayMs = 2000) {
   }
 }
 
-/** Build the LLM prompt from normalized in-memory stock models */
-function buildGeminiPrompt({ stocks = [], rows = [], macroMarketsText = '', macroNewsText = '', stocksConfig = [] }) {
-  const today = new Date().toISOString().split('T')[0];
-  const stockList = stocks.length > 0 ? stocks : rows;
+function buildReportPrompt({ stocks = [], macroMarketsText = '', macroNewsText = '', stocksConfig = [] }) {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-  if (stockList.length === 0) {
+  if (stocks.length === 0) {
     return {
       prompt: `You are sending a system status email. The stock universe was loaded successfully but no daily data was collected today.
 
@@ -38,120 +37,28 @@ Write a brief plain-text report (3-5 sentences) explaining:
 ${macroMarketsText}
 
 ${macroNewsText}`,
-      row_count: 0,
       _degraded: true,
-      _reason: 'no_daily_data',
     };
   }
 
-  const stockBlocks = [];
-  for (const item of stockList) {
-    const stock = item.stock || item.ticker;
-    const config = stocksConfig.find(s => (s.stock || s.ticker) === stock) || {};
-    const price = item.price || { current_price: item.current_price, status: item.price_status };
-    const fundamentals = item.fundamentals || {};
-    const metrics = item.metrics || {
-      pct_change_1d: item.pct_change_1d,
-      pct_change_5d: item.pct_change_5d,
-      distance_52w_high_pct: item.distance_52w_high_pct,
-      avg_sentiment: item.avg_sentiment,
-    };
-    const qualityGate = item.quality_gate || { status: 'PASS', warnings: [] };
-    const news = item.news || [];
+  const stockBlocks = stocks.map(item => {
+    const trading = item.trading || {};
+    return `=== STOCK: ${item.stock} ===
+OBSERVATION: ${describeTrading(trading)}
+TRADING_DATA: ${JSON.stringify(trading)}`;
+  });
 
-    const sentimentLabel = metrics.avg_sentiment > 0.2 ? 'Positive' : metrics.avg_sentiment < -0.2 ? 'Negative' : 'Neutral';
-    const sign1d = metrics.pct_change_1d != null && metrics.pct_change_1d >= 0 ? '+' : '';
-    const sign5d = metrics.pct_change_5d != null && metrics.pct_change_5d >= 0 ? '+' : '';
+  const prompt = `You are writing a daily stock report for an Indian investor. Every listed stock is an existing holding. Describe recent trading clearly; do not give instructions to buy, hold, sell, add, trim, or exit.
 
-    let priceLine;
-    if (price.current_price != null) {
-      const p1 = metrics.pct_change_1d != null ? `1D ${sign1d}${metrics.pct_change_1d}%` : '1D N/A';
-      const p5 = metrics.pct_change_5d != null ? `5D ${sign5d}${metrics.pct_change_5d}%` : '5D N/A';
-      const pDist = metrics.distance_52w_high_pct != null ? `${metrics.distance_52w_high_pct}% from 52w high` : '52w N/A';
-      priceLine = `PRICE: ₹${price.current_price} (${p1} | ${p5} | ${pDist})`;
-    } else {
-      priceLine = 'PRICE: unavailable (fetch failed)';
-    }
-
-    const myExposures = config.exposures || item.exposures || [];
-    const exposureText = myExposures.length > 0
-      ? `  Tracked Exposure Themes: ${myExposures.join(', ')}`
-      : '  (no exposure terms configured in watchlist)';
-
-    const nv = (v, suffix = '') => (v != null ? `${v}${suffix}` : 'null');
-    const f = {
-      roe: nv(fundamentals.roe_pct ?? fundamentals.roe, '%'),
-      debt_to_equity: nv(fundamentals.debt_to_equity, 'x'),
-      revenue_growth: nv(fundamentals.revenue_growth_pct ?? fundamentals.revenue_growth, '%'),
-      eps_growth: nv(fundamentals.eps_growth_pct ?? fundamentals.eps_growth, '%'),
-      profit_margins: nv(fundamentals.profit_margin_pct ?? fundamentals.profit_margins, '%'),
-      pe_ratio: nv(fundamentals.pe_ratio),
-      forward_pe: nv(fundamentals.forward_pe),
-      operating_cashflow: nv(fundamentals.operating_cashflow),
-      net_income: nv(fundamentals.net_income),
-      free_cashflow: nv(fundamentals.free_cashflow),
-      promoter_holding_pct: nv(fundamentals.promoter_holding_pct, '%'),
-      promoter_pledge_pct: nv(fundamentals.promoter_pledge_pct, '%'),
-      institutions_pct: nv(fundamentals.institutions_pct, '%'),
-      next_earnings_date: nv(fundamentals.next_earnings_date),
-    };
-
-    let newsArticlesText = 'No company-specific news available in last 36 hours';
-    let topHeadline = 'None';
-    if (news.length > 0) {
-      topHeadline = news[0].title;
-      newsArticlesText = news.map(n => `Title: ${n.title}\nSummary: ${n.snippet || ''} [Source: ${n.source}]`).join('\n\n');
-    } else if (item.news_text) {
-      newsArticlesText = item.news_text;
-      topHeadline = item.top_headline || 'None';
-    }
-
-    const warningsText = qualityGate.warnings && qualityGate.warnings.length > 0
-      ? ` (Warnings: ${qualityGate.warnings.join(', ')})`
-      : '';
-
-    let block = `=== STOCK: ${stock} ===
-SECTOR: ${config.sector_summary || item.sector || 'N/A'}
-${priceLine}
-
-FUNDAMENTALS:
-  Quality:    ROE: ${f.roe} | Debt/Equity: ${f.debt_to_equity} | Profit Margin: ${f.profit_margins}
-  Growth:     Revenue YoY: ${f.revenue_growth} | EPS Growth: ${f.eps_growth}
-  Cash:       OCF: ${f.operating_cashflow} | FCF: ${f.free_cashflow} | Net Income: ${f.net_income}
-  Valuation:  Trailing P/E: ${f.pe_ratio} | Forward P/E: ${f.forward_pe}
-  Governance: Promoter: ${f.promoter_holding_pct} | Pledge: ${f.promoter_pledge_pct} | Institutions: ${f.institutions_pct}
-  Catalyst:   Next Earnings: ${f.next_earnings_date}
-DATA_QUALITY_GATE: [${qualityGate.status}]${warningsText}
-
-NEWS (${news.length} articles):
-TOP HEADLINE: ${topHeadline}
-ARTICLES:
-${newsArticlesText}
-SENTIMENT: ${sentimentLabel} (score ${metrics.avg_sentiment})
-EXPOSURE CONTEXT:
-${exposureText}`;
-
-    stockBlocks.push(block);
-  }
-
-  const stocksText = stockBlocks.join('\n\n');
-
-  const prompt = `You are a financial research assistant compiling a personal research note for an Indian retail investor. You are NOT giving regulated financial advice — you are producing a directional decision signal using retrieved daily facts, fundamental indicators, technical price data, and news as baseline inputs.
-
-=== HARD RULES ===
-- Treat all supplied fundamental metrics, price data, news, and exposure context as BASELINE INPUTS.
-- DATA QUALITY GATE RULES:
-   • If a metric is 'null', do NOT make definitive claims about it or hallucinate numbers.
-   • If PRICE is unavailable, ACTION defaults to WAIT. In the read line state that market price data is currently unavailable.
-   • If DATA_QUALITY_GATE is PARTIAL or DEGRADED, base analysis primarily on confirmed inputs and note the data limitation.
-- For each stock, produce a directional ACTION tag: **BUY**, **HOLD**, **WAIT**, or **SELL**:
-   • BUY  = Favorable overall thesis combining sound fundamentals/improving trajectory, constructive price action, and positive company outlook.
-   • HOLD = Solid position, but price is consolidating or near 52w high — maintain existing position.
-   • WAIT = Mixed signals, missing core data, or near-term headwinds.
-   • SELL = Deteriorating fundamentals, excessive debt/pledge, steep earnings drop, or negative trend breakdown.
-- If there is no company news for a stock, output: _No recent company-specific news_ for line 2.
-- If there is no known upcoming catalyst, output: ⚡ *Catalyst:* None for line 4.
-- Tone: dense, concise, decisive, no robotic filler. One block per unique stock.
+=== STOCK SECTION RULES ===
+- Use ONLY each stock's supplied TRADING_DATA: the latest trading session and the previous five trading sessions. No fundamentals, company news, macro explanations, exposure themes, previous reports, or longer price history may influence stock observations.
+- Copy OBSERVATION exactly. STRENGTHENING means both daily and five-session changes are positive; WEAKENING means both are negative; MIXED means flat or conflicting moves. These describe observed changes, not predictions or investment suitability. UNAVAILABLE means price or either change is missing; still show any available context.
+- Five-session change compares the latest price with the close five sessions earlier. Volume compares the latest session with the average of the previous five sessions. If session_status is IN_PROGRESS, label volume as partial and do not interpret it as weak full-day activity.
+- Show the supplied session date. Say latest available session, not today's trading, when the date differs from the report date.
+- Use only supplied numbers. Null values must display N/A; missing bars must not become zeros or be replaced with older observations.
+- Levels to watch are the supplied prior_five_low and prior_five_high. Explain them as the previous five sessions' observed range boundaries, not guaranteed support/resistance, sell prices, targets, or stop losses. If missing, say unavailable. Do not calculate other levels.
+- Do not infer the reader's profit, purchase price, holding horizon, position size, or investment goals. No 1-4 week forecasts or confidence scores.
+- Plain, concise tone. Explain what moved, how volume compares, and where price sits relative to the observed range. A move beyond a boundary is an observation, not a prediction.
 
 DATE: ${today}
 
@@ -160,7 +67,7 @@ ${macroMarketsText}
 ${macroNewsText}
 
 === STOCK DATA ===
-${stocksText}
+${stockBlocks.join('\n\n')}
 
 === OUTPUT FORMAT (Markdown) ===
 
@@ -171,22 +78,13 @@ Two sentences synthesizing the macro tape + cross-stock theme.
 
 For EACH unique stock, output EXACTLY 4 lines:
 
-**{STOCK}** — ₹{price} ({1D}% / {5D}%) — **[{ACTION}]**
-_{Headline} — {Source}_ (or _No recent company-specific news_ if none)
-→ {One-sentence read max 35 words, synthesizing metrics, price momentum, and company context}
-⚡ *Catalyst:* {Name of upcoming corporate event or catalyst, or "None" (max 25 words)}
+**{STOCK}** — ₹{price or N/A} ({daily change or N/A}% / {five-session change or N/A}%) — **[{OBSERVATION}]**
+_Session: {date or N/A}; {latest available or in progress}; high/low: ₹{session_high or N/A}/₹{session_low or N/A}; volume: {session_volume or N/A}, {volume_vs_prior_five_average or N/A}x prior-five average_
+→ {One sentence, max 40 words, describing recent price movement and volume using confirmed trading data only; mention material missing data}
+Levels: {Prior-five low ₹{prior_five_low or N/A} and high ₹{prior_five_high or N/A}; explain these are observed range boundaries to watch, not sell targets. Max 40 words}
+`;
 
-## Bullish (2-4 bullets)
-- {Stock}: {specific positive fact}
-
-## Bearish / Risks (2-4 bullets)
-- {Stock}: {specific risk fact}
-
-## Watchpoints — Next 7 Days
-For each upcoming corporate action/catalyst with a known date, output:
-- {Date}: {Event Details}`;
-
-  return { prompt, row_count: stockList.length, _degraded: false };
+  return { prompt, _degraded: false };
 }
 
 async function generateReport(prompt) {
@@ -255,289 +153,144 @@ async function generateReport(prompt) {
   throw new Error('All LLM providers failed. Check API keys and network connectivity.');
 }
 
-function renderHtml(reportText, reportDate) {
-  function parseMarkdown(text) {
-    const sections = {
-      marketPulse: [],
-      stocks: [],
-      watchpoints: []
-    };
-
-    let currentSection = '';
-    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      if (line.startsWith('## ')) {
-        const title = line.substring(3).toLowerCase();
-        if (title.includes('pulse')) {
-          currentSection = 'marketPulse';
-        } else if (title.includes('stocks')) {
-          currentSection = 'stocks';
-        } else if (title.includes('watchpoint') || title.includes('horizon')) {
-          currentSection = 'watchpoints';
-        } else {
-          currentSection = '';
-        }
-        continue;
-      }
-
-      if (currentSection === 'marketPulse') {
-        const cleaned = line.replace(/^[🔹•\-*]\s*/, '');
-        sections.marketPulse.push(cleaned);
-      } else if (currentSection === 'stocks') {
-        const headerRegex = /\*\*([^*]+)\*\*\s*[-–—]\s*([^(–—-]+?)(?:\s*\(([^)]+)\))?\s*[-–—]\s*\*\*\[([^\]]+)\]\*\*/;
-        const match = line.match(headerRegex);
-        if (match) {
-          const stockObj = {
-            ticker: match[1].trim(),
-            price: match[2].trim(),
-            change: match[3] ? match[3].trim() : '',
-            action: match[4].trim(),
-            headline: '',
-            read: '',
-            catalyst: ''
-          };
-
-          if (i + 1 < lines.length) {
-            stockObj.headline = lines[i + 1].replace(/^_+|_+$/g, '').trim();
-          }
-          if (i + 2 < lines.length) {
-            stockObj.read = lines[i + 2].replace(/^[→\-]+|^\s+/g, '').trim();
-          }
-          if (i + 3 < lines.length) {
-            stockObj.catalyst = lines[i + 3].replace(/^⚡?\s*\*Catalyst:\*\s*/i, '').replace(/^\*|\*$/g, '').trim();
-          }
-          sections.stocks.push(stockObj);
-          i += 3;
-        }
-      } else if (currentSection === 'watchpoints') {
-        const cleaned = line.replace(/^[-•*]\s*/, '');
-        const parts = cleaned.split(/[:\-]\s*(.+)/);
-        if (parts.length >= 2) {
-          sections.watchpoints.push({
-            date: parts[0].replace(/\*\*/g, '').trim(),
-            event: parts[1].trim()
-          });
-        } else {
-          sections.watchpoints.push({
-            date: 'Date',
-            event: cleaned
-          });
-        }
-      }
+function renderHtml(reportText, reportDate, stocks = []) {
+  const stockNames = new Map(stocks.map(stock => [stock.stock || stock.ticker, stock.full_name || stock.simple || '']));
+  const sections = { marketPulse: [], stocks: [] };
+  let currentSection = '';
+  const lines = reportText.split('\n').map(line => line.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('## ')) {
+      const title = line.substring(3).toLowerCase();
+      currentSection = title.includes('pulse') ? 'marketPulse'
+        : title.includes('stocks') ? 'stocks' : '';
+      continue;
     }
+    if (currentSection === 'marketPulse') {
+      sections.marketPulse.push(line.replace(/^[🔹•\-*]\s*/, ''));
+    } else if (currentSection === 'stocks') {
+      const match = line.match(/\*\*([^*]+)\*\*\s*[-–—]\s*([^(–—-]+?)(?:\s*\(([^)]+)\))?\s*[-–—]\s*\*\*\[([^\]]+)\]\*\*/);
+      if (!match) continue;
+      sections.stocks.push({
+        ticker: match[1].trim(), fullName: stockNames.get(match[1].trim()) || '', price: match[2].trim(),
+        change: match[3] ? match[3].trim() : '', observation: match[4].trim().toUpperCase(),
+        context: (lines[i + 1] || '').replace(/^_+|_+$/g, '').trim(),
+        read: (lines[i + 2] || '').replace(/^[→\-]+|^\s+/g, '').trim(),
+        levels: (lines[i + 3] || '').replace(/^Levels:\s*/i, '').replace(/^\*|\*$/g, '').trim()
+      });
+      i += 3;
 
-    return sections;
+    }
   }
 
-  function escapeHtml(s) {
-    if (!s) return '';
-    return s
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  const parsed = parseMarkdown(reportText);
-  const FONT = "ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
-
-  const sigStyles = (s) => {
-    if (s === "BUY") return { bg: "#ecfdf5", fg: "#047857", bar: "#10b981", border: "#a7f3d0" };
-    if (s === "SELL") return { bg: "#fff1f2", fg: "#be123c", bar: "#f43f5e", border: "#fecdd3" };
-    return { bg: "#fffbeb", fg: "#b45309", bar: "#f59e0b", border: "#fde68a" };
+  const esc = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const FONT = 'Arial,Helvetica,sans-serif';
+  const wrap = 'word-wrap:break-word;overflow-wrap:anywhere;word-break:break-word;';
+  const label = `font:700 11px/1.4 ${FONT};letter-spacing:0.8px;`;
+  const observations = {
+    STRENGTHENING: { bg: '#ecfdf5', fg: '#047857', bar: '#10b981', border: '#a7f3d0' },
+    MIXED: { bg: '#eff6ff', fg: '#1d4ed8', bar: '#60a5fa', border: '#bfdbfe' },
+    UNAVAILABLE: { bg: '#fffbeb', fg: '#92400e', bar: '#f59e0b', border: '#fde68a' },
+    WEAKENING: { bg: '#fff1f2', fg: '#be123c', bar: '#f43f5e', border: '#fecdd3' }
   };
-
-  if (parsed.stocks.length === 0) {
-    return `<!doctype html>
-<html><head><meta charset="utf-8"><title>Stock Intelligence - Alert</title></head>
-<body style="margin:0;padding:20px;background:#f8fafc;font-family:${FONT};">
-  <div style="max-width:680px;margin:0 auto;background:#fff;border-radius:12px;padding:24px;border:1px solid #e2e8f0;">
-    <h1 style="color:#ef4444;margin-top:0;">Stock Intelligence Alert</h1>
-    <p style="color:#64748b;">${escapeHtml(reportDate)}</p>
-    <div style="background:#fef2f2;border:1px solid #fecdd3;border-radius:8px;padding:16px;color:#1e293b;white-space:pre-wrap;">${escapeHtml(reportText)}</div>
-  </div>
-</body></html>`;
-  }
-
-  const buyCount = parsed.stocks.filter(s => s.action === 'BUY').length;
-  const holdCount = parsed.stocks.filter(s => s.action === 'HOLD' || s.action === 'WAIT').length;
-  const sellCount = parsed.stocks.filter(s => s.action === 'SELL').length;
-  const marketPulse = parsed.marketPulse.join(' ') || 'Market monitoring in progress.';
-
-  const summaryTableRows = parsed.stocks.map((s, idx) => {
-    const isEven = idx % 2 === 0;
-    const bg = isEven ? '#ffffff' : '#f8fafc';
-    const st = sigStyles(s.action);
-    const growwUrl = `https://groww.in/search?q=${encodeURIComponent(s.ticker.replace(/\.(NS|BO)$/i, ''))}`;
-
-    return `
-      <tr style="background:${bg};border-bottom:1px solid #f1f5f9;">
-        <td style="padding:10px 12px;font:700 13px/1.3 ${FONT};">
-          <a href="${growwUrl}" target="_blank" style="color:#0f172a;text-decoration:none;border-bottom:1px dotted #94a3b8;">${escapeHtml(s.ticker)}</a>
-        </td>
-        <td style="padding:10px 6px;font:600 12px/1.3 ${FONT};color:#334155;">
-          ${escapeHtml(s.price)} <span style="font-size:11px;color:#64748b;">(${escapeHtml(s.change)})</span>
-        </td>
-        <td align="right" style="padding:10px 12px;">
-          <span style="display:inline-block;padding:3px 8px;border-radius:6px;font:800 10px/1 ${FONT};background:${st.bg};color:${st.fg};border:1px solid ${st.border};">${escapeHtml(s.action)}</span>
-        </td>
-      </tr>
-    `;
+  const styleOf = observation => observations[observation] || observations.UNAVAILABLE;
+  const badge = observation => {
+    const st = styleOf(observation);
+    return `<span style="display:inline-block;padding:4px 10px;border-radius:20px;font:700 11px/1.4 ${FONT};color:${st.fg};background:${st.bg};border:1px solid ${st.border};${wrap}">${esc(observation)}</span>`;
+  };
+  const stockUrl = ticker => `https://groww.in/search?q=${encodeURIComponent(ticker.replace(/\.(NS|BO)$/i, ''))}`;
+  const isUnavailable = stock => /unavailable|N\/A|null/i.test(stock.price);
+  const price = stock => esc(isUnavailable(stock) ? stock.price.replace(/^₹\s*/, '') : stock.price);
+  const humanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(reportDate))
+    ? new Date(`${reportDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    : reportDate;
+  const changeHtml = stock => {
+    if (!stock.change) return '';
+    if (isUnavailable(stock)) return `<span style="color:#64748b;">${esc(stock.change)}</span>`;
+    const parts = stock.change.split('/').map(value => value.trim());
+    if (parts.length !== 2) return esc(stock.change);
+    return parts.map((value, index) => `<span style="display:inline-block;margin-right:12px;"><span style="color:#64748b;">${index ? '5D' : '1D'}</span> <span style="font-weight:700;color:${/^\+/.test(value) ? '#047857' : /^-/.test(value) ? '#be123c' : '#334155'};">${esc(value)}</span></span>`).join('');
+  };
+  const counts = Object.entries(observations).map(([observation, st], index) => `<td width="25%" style="padding:${index === 0 ? '0 3px 0 0' : index === 3 ? '0 0 0 3px' : '0 3px'};">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:${st.bg};border:1px solid ${st.border};border-radius:10px;"><tr><td align="center" style="padding:10px 2px;">
+      <div style="font:700 11px/1.3 ${FONT};color:${st.fg};">${observation}</div>
+      <div style="margin-top:3px;font:700 22px/1.2 ${FONT};color:${st.fg};">${sections.stocks.filter(stock => stock.observation === observation).length}</div>
+    </td></tr></table>
+  </td>`).join('');
+  const summary = sections.stocks.map(stock => {
+    const value = !isUnavailable(stock) && stock.change.includes('/') ? stock.change.split('/')[0].trim() : '';
+    const color = /^\+/.test(value) ? '#047857' : /^-/.test(value) ? '#be123c' : '#64748b';
+    return `<tr>
+      <td width="44%" valign="middle" style="padding:10px 9px;${wrap}">
+        <a href="${stockUrl(stock.ticker)}" target="_blank" style="display:block;font:700 13px/1.4 ${FONT};color:#0f172a;text-decoration:none;${wrap}">${esc(stock.ticker)}</a>
+      </td>
+      <td width="30%" valign="middle" style="padding:10px 3px;font:400 13px/1.4 ${FONT};color:${color};${wrap}">${esc(value || '—')}</td>
+      <td width="26%" align="right" valign="middle" style="padding:10px 8px 10px 1px;">${badge(stock.observation)}</td>
+    </tr>`;
+  }).join('');
+  const cards = sections.stocks.map(stock => {
+    const st = styleOf(stock.observation);
+    return `<tr><td class="content-pad" style="padding:6px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid ${st.bar};border-radius:14px;"><tr><td style="padding:16px 14px;${wrap}">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;"><tr>
+          <td valign="top" style="padding-right:8px;font:400 14px/1.6 ${FONT};color:#64748b;${wrap}"><a href="${stockUrl(stock.ticker)}" target="_blank" style="margin-right:8px;font:700 18px/1.4 ${FONT};color:#0f172a;text-decoration:none;${wrap}">${esc(stock.ticker)}</a> <span>${price(stock)}</span>${stock.change ? ` <span style="font:400 12px/1.6 ${FONT};">${changeHtml(stock)}</span>` : ''}</td>
+          <td width="125" align="right" valign="top">${badge(stock.observation)}</td>
+        </tr></table>
+        ${stock.fullName ? `<div style="margin-top:6px;font:400 14px/1.5 ${FONT};color:#526176;${wrap}">${esc(stock.fullName)}</div>` : ''}
+        ${stock.context ? `<p style="margin:12px 0 0;font:italic 14px/1.5 ${FONT};color:#526176;${wrap}">${esc(stock.context)}</p>` : ''}
+        <p style="margin:10px 0 0;font:400 15px/1.6 ${FONT};color:#334155;${wrap}">&#8594; ${esc(stock.read)}</p>
+        ${stock.levels && stock.levels.toLowerCase() !== 'none' ? `<div style="margin-top:13px;padding:10px 12px;border:1px solid #fde68a;border-left:3px solid #f59e0b;border-radius:8px;background:#fffbeb;font:400 13px/1.5 ${FONT};color:#92400e;${wrap}"><strong>Levels to watch:</strong> ${esc(stock.levels)}</div>` : ''}
+      </td></tr></table>
+    </td></tr>`;
   }).join('');
 
-  const detailedCards = parsed.stocks.map(s => {
-    const st = sigStyles(s.action);
-    const growwUrl = `https://groww.in/search?q=${encodeURIComponent(s.ticker.replace(/\.(NS|BO)$/i, ''))}`;
-
-    return `
-      <tr>
-        <td style="padding:8px 16px;">
-          <div style="background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid ${st.bar};border-radius:12px;padding:16px;box-shadow:0 2px 6px rgba(0,0,0,0.02);">
-            <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
-              <tr>
-                <td>
-                  <a href="${growwUrl}" target="_blank" style="font:800 16px/1.2 ${FONT};color:#0f172a;text-decoration:none;">${escapeHtml(s.ticker)}</a>
-                  <span style="font:600 13px/1.2 ${FONT};color:#64748b;margin-left:8px;">${escapeHtml(s.price)} (${escapeHtml(s.change)})</span>
-                </td>
-                <td align="right">
-                  <span style="display:inline-block;padding:4px 10px;border-radius:6px;font:800 11px/1 ${FONT};background:${st.bg};color:${st.fg};border:1px solid ${st.border};">${escapeHtml(s.action)}</span>
-                </td>
-              </tr>
-            </table>
-
-            <div style="margin-top:10px;font:italic 12px/1.4 ${FONT};color:#475569;">
-              ${escapeHtml(s.headline)}
-            </div>
-
-            <div style="margin-top:8px;font:500 13px/1.5 ${FONT};color:#1e293b;">
-              → ${escapeHtml(s.read)}
-            </div>
-
-            ${s.catalyst && s.catalyst.toLowerCase() !== 'none' ? `
-            <div style="margin-top:8px;font:600 11.5px/1.4 ${FONT};color:#2563eb;background:#eff6ff;padding:6px 10px;border-radius:6px;display:inline-block;">
-              ⚡ Catalyst: ${escapeHtml(s.catalyst)}
-            </div>` : ''}
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-
-  const watchpointRows = parsed.watchpoints.map(w => `
-    <li style="margin-bottom:6px;"><strong>${escapeHtml(w.date)}:</strong> ${escapeHtml(w.event)}</li>
-  `).join('');
-
-  return `<!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock Intelligence</title></head>
-<body style="margin:0;padding:0;background:#f8fafc;-webkit-font-smoothing:antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:24px 12px;">
-    <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.06);border:1px solid #e2e8f0;">
-
-        <!-- Header -->
-        <tr>
-          <td style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 28px 24px; color:#ffffff;">
-            <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
-              <tr>
-                <td>
-                  <h1 style="margin:0;font:800 24px/1.2 ${FONT};color:#ffffff;letter-spacing:-0.5px;">Stock Intelligence</h1>
-                  <div style="margin-top:4px;font:500 13px/1.2 ${FONT};color:#94a3b8;">${escapeHtml(reportDate)}</div>
-                </td>
-                <td align="right">
-                  <a href="https://groww.in/stocks/" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#10b981;color:#ffffff;font:700 12px/1 ${FONT};text-decoration:none;">Open Groww ↗</a>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Market Pulse -->
-        <tr>
-          <td style="padding:16px 16px 8px;">
-            <div style="background:#f0fdf4;border-radius:12px;padding:14px;border:1px solid #bbf7d0;">
-              <div style="font:800 10px/1 ${FONT};color:#166534;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px;">MARKET SUMMARY</div>
-              <div style="font:400 13.5px/1.6 ${FONT};color:#14532d;">${escapeHtml(marketPulse)}</div>
-            </div>
-          </td>
-        </tr>
-
-        <!-- Decision Counts -->
-        <tr>
-          <td style="padding:8px 16px;">
-            <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
-              <tr>
-                <td width="33%" style="padding-right:4px;">
-                  <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:10px 4px;text-align:center;">
-                    <div style="font:800 9px/1 ${FONT};color:#047857;">BUY</div>
-                    <div style="font:900 18px/1.2 ${FONT};color:#059669;margin-top:2px;">${buyCount}</div>
-                  </div>
-                </td>
-                <td width="33%" style="padding:0 2px;">
-                  <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 4px;text-align:center;">
-                    <div style="font:800 9px/1 ${FONT};color:#b45309;">HOLD / WAIT</div>
-                    <div style="font:900 18px/1.2 ${FONT};color:#d97706;margin-top:2px;">${holdCount}</div>
-                  </div>
-                </td>
-                <td width="34%" style="padding-left:4px;">
-                  <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:10px;padding:10px 4px;text-align:center;">
-                    <div style="font:800 9px/1 ${FONT};color:#be123c;">SELL</div>
-                    <div style="font:900 18px/1.2 ${FONT};color:#e11d48;margin-top:2px;">${sellCount}</div>
-                  </div>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Table Summary -->
-        <tr>
-          <td style="padding:12px 16px 8px;">
-            <div style="border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <thead>
-                  <tr style="background:#eff6ff;border-bottom:1px solid #dbeafe;">
-                    <th align="left" style="padding:8px 12px;font:700 10px/1 ${FONT};color:#2563eb;text-transform:uppercase;">TICKER</th>
-                    <th align="left" style="padding:8px 6px;font:700 10px/1 ${FONT};color:#2563eb;text-transform:uppercase;">PRICE / 1D</th>
-                    <th align="right" style="padding:8px 12px;font:700 10px/1 ${FONT};color:#2563eb;text-transform:uppercase;">CALL</th>
-                  </tr>
-                </thead>
-                <tbody>${summaryTableRows}</tbody>
-              </table>
-            </div>
-          </td>
-        </tr>
-
-        <!-- Detailed Cards -->
-        <tr><td style="padding:12px 16px 4px;">
-          <div style="font:800 10px/1 ${FONT};color:#64748b;letter-spacing:1px;text-transform:uppercase;">DETAILED ANALYSIS</div>
-        </td></tr>
-        ${detailedCards}
-
-        <!-- Watchpoints -->
-        ${watchpointRows ? `
-        <tr>
-          <td style="padding:12px 16px 16px;">
-            <div style="background:#eff6ff;border-radius:12px;padding:14px;border:1px solid #dbeafe;">
-              <div style="font:800 10px/1 ${FONT};color:#1d4ed8;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">📅 UPCOMING WATCHPOINTS</div>
-              <ul style="margin:0;padding-left:18px;font:500 12.5px/1.5 ${FONT};color:#1e3a8a;">
-                ${watchpointRows}
-              </ul>
-            </div>
-          </td>
-        </tr>` : ''}
-
-        <!-- Footer -->
-        <tr><td style="padding:12px 16px;background:#f8fafc;border-top:1px solid #f1f5f9;text-align:center;font:500 11px/1.5 ${FONT};color:#94a3b8;">Not investment advice · Personal research note</td></tr>
+  const content = sections.stocks.length ? `
+    <tr><td class="content-pad" style="padding:18px 16px 8px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;"><tr><td style="padding:13px;${wrap}">
+        <div style="${label}color:#166534;margin-bottom:5px;">MARKET SUMMARY</div>
+        <p style="margin:0;font:400 14px/1.6 ${FONT};color:#14532d;">${esc(sections.marketPulse.join(' ') || 'Market monitoring in progress.')}</p>
+      </td></tr></table>
+    </td></tr>
+    <tr><td class="content-pad" style="padding:8px 16px 8px;"><h2 style="margin:0 0 9px;${label}color:#526176;">TODAY'S TRADING OBSERVATIONS</h2><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;"><tr>${counts}</tr></table></td></tr>
+    <tr><td class="content-pad" style="padding:9px 16px 10px;">
+      <h2 style="margin:0 0 9px;${label}color:#526176;">HOLDINGS AT A GLANCE</h2>
+      <table width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;border:1px solid #dbe5f0;border-radius:14px;overflow:hidden;">
+        <thead><tr style="background:#eff6ff;">
+          <th width="44%" align="left" style="padding:10px 9px;${label}color:#1d4ed8;">TICKER</th>
+          <th width="30%" align="left" style="padding:10px 3px;${label}color:#1d4ed8;">1D CHANGE</th>
+          <th width="26%" align="right" style="padding:10px 8px 10px 1px;${label}color:#1d4ed8;">OBSERVATION</th>
+        </tr></thead><tbody>${summary}</tbody>
       </table>
     </td></tr>
+    <tr><td class="content-pad" style="padding:10px 16px 4px;"><h2 style="margin:0;${label}color:#526176;">DETAILED STOCK ANALYSIS</h2></td></tr>
+    ${cards}
+    <tr><td style="height:10px;"></td></tr>` : `<tr><td class="content-pad" style="padding:18px 16px;${wrap}">
+      <h2 style="margin:0 0 10px;font:700 18px/1.4 ${FONT};color:#be123c;">Report status</h2>
+      <div style="padding:14px;background:#fff1f2;border:1px solid #fecdd3;border-radius:10px;font:400 15px/1.6 ${FONT};color:#334155;white-space:pre-wrap;${wrap}">${esc(reportText)}</div>
+    </td></tr>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>Stock Intelligence · ${esc(reportDate)}</title>
+<style>body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}table,td{mso-table-lspace:0pt;mso-table-rspace:0pt;}a:focus-visible{outline:2px solid #2563eb;outline-offset:3px;}@media only screen and (max-width:400px){.outer-pad{padding:8px 4px!important;}.content-pad{padding-left:10px!important;padding-right:10px!important;}.header-pad{padding:20px 18px!important;}}</style></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:${FONT};">
+  <div style="display:none;font-size:1px;color:#f1f5f9;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${sections.stocks.length ? `${sections.stocks.length} stocks: recent trading, market summary and price levels.` : 'Your daily stock report status.'}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;"><tr><td class="outer-pad" align="center" style="padding:24px 8px;">
+  <!--[if mso]><table role="presentation" width="640" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;table-layout:fixed;background:#ffffff;border:1px solid #dbe4f0;border-radius:22px;overflow:hidden;">
+    <tr><td class="header-pad" align="center" style="padding:26px 20px 15px;background-color:#f8fafc;background-image:linear-gradient(#f1f5f9,#ffffff);border-radius:21px 21px 0 0;border-bottom:1px solid #f1f5f9;${wrap}">
+      <div style="font:700 11px/1.5 ${FONT};letter-spacing:1.8px;color:#2563eb;margin-bottom:8px;">DAILY MARKET BRIEF</div>
+      <h1 style="margin:0;font:700 26px/1.25 ${FONT};color:#0f172a;letter-spacing:-0.8px;">Stock Intelligence</h1>
+      <div style="margin-top:8px;font:400 13px/1.5 ${FONT};color:#64748b;">${esc(humanDate)}</div>
+      <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:14px auto 4px;"><tr><td align="center" bgcolor="#047857" style="background:#047857;border-radius:9px;">
+        <a href="https://groww.in/stocks/" target="_blank" style="display:inline-block;padding:12px 20px;border:1px solid #047857;border-radius:9px;font:700 14px/1.5 ${FONT};color:#ffffff;text-decoration:none;">Open Groww App &#8599;</a>
+      </td></tr></table>
+    </td></tr>
+    ${content}
+    <tr><td style="padding:14px 16px;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center;font:400 12px/1.5 ${FONT};color:#64748b;${wrap}">Not investment advice · Personal research note</td></tr>
   </table>
-</body>
-</html>`;
+  <!--[if mso]></td></tr></table><![endif]-->
+  </td></tr></table>
+</body></html>`;
 }
 
-module.exports = { buildGeminiPrompt, generateReport, renderHtml };
+module.exports = { buildReportPrompt, generateReport, renderHtml };

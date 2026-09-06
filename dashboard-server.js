@@ -1,5 +1,4 @@
 'use strict';
-// API control server and admin dashboard
 
 const http = require('http');
 const fs = require('fs');
@@ -11,26 +10,16 @@ require('dotenv').config();
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 
-// Track the last date the pipeline was triggered
 let lastRunDate = null;
 
-// ──────────────────────────────────────────────
-// MongoDB helpers (lazy init)
-// ──────────────────────────────────────────────
-const { getDataDb, getReportsDb, getDb } = require('./src/mongoClient');
+const { getReportsDb, getDb } = require('./src/mongoClient');
 
-// ──────────────────────────────────────────────
-// Auth middleware
-// ──────────────────────────────────────────────
 function isAuthorized(req) {
   if (!ADMIN_TOKEN) return true; // no token configured = open access
   const auth = req.headers['authorization'] || '';
   return auth === `Bearer ${ADMIN_TOKEN}`;
 }
 
-// ──────────────────────────────────────────────
-// Request body parser
-// ──────────────────────────────────────────────
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -43,9 +32,6 @@ function parseBody(req) {
   });
 }
 
-// ──────────────────────────────────────────────
-// JSON response helpers
-// ──────────────────────────────────────────────
 function json(res, data, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
   res.end(JSON.stringify(data));
@@ -55,9 +41,6 @@ function error(res, msg, status = 400) {
   json(res, { error: msg }, status);
 }
 
-// ──────────────────────────────────────────────
-// URL parser
-// ──────────────────────────────────────────────
 function parseUrl(url) {
   const [pathname, query] = (url || '').split('?');
   const params = {};
@@ -70,9 +53,6 @@ function parseUrl(url) {
   return { pathname: pathname.replace(/\/+$/, '') || '/', params };
 }
 
-// ──────────────────────────────────────────────
-// Server
-// ──────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
@@ -88,23 +68,19 @@ const server = http.createServer(async (req, res) => {
   const { pathname, params } = parseUrl(req.url);
   console.log(`[HTTP] ${req.method} ${pathname}`);
 
-  // ── Public endpoints (no auth) ──────────────────────────────
-
-  // Serve admin dashboard UI
   if (pathname === '/' && req.method === 'GET') {
-    const htmlPath = path.join(__dirname, 'public', 'index.html');
+    const htmlPath = path.join(__dirname, 'public', 'dashboard.html');
     try {
       const html = fs.readFileSync(htmlPath, 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(html);
     } catch {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('Stock Intelligence Dashboard — public/index.html not found');
+      res.end('Stock Intelligence Dashboard — public/dashboard.html not found');
     }
     return;
   }
 
-  // Health check
   if (pathname === '/wake' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('awake');
@@ -136,8 +112,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // ── Protected endpoints (auth required) ─────────────────────
-
   if (pathname.startsWith('/api/') && pathname !== '/api/cron-trigger') {
     if (!isAuthorized(req)) {
       return error(res, 'Unauthorized. Set Authorization: Bearer <ADMIN_TOKEN>', 401);
@@ -145,7 +119,6 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // ── STOCKS CRUD ───────────────────────────────────────────
     if (pathname === '/api/stocks' && req.method === 'GET') {
       const db = await getDb();
       const stocks = await db.collection('stocks_config').find({}).sort({ ticker: 1 }).toArray();
@@ -172,7 +145,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, { ok: true, stock: doc }, 201);
     }
 
-    // PUT /api/stocks/TATASTEEL.NS
     const stockMatch = pathname.match(/^\/api\/stocks\/(.+)$/);
     if (stockMatch && req.method === 'PUT') {
       const ticker = decodeURIComponent(stockMatch[1]);
@@ -196,7 +168,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, { ok: true, deactivated: ticker });
     }
 
-    // ── EXPOSURES CRUD ────────────────────────────────────────
     if (pathname === '/api/exposures' && req.method === 'GET') {
       const db = await getDb();
       const ticker = params.ticker || null;
@@ -227,7 +198,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, { ok: true, deleted: id });
     }
 
-    // ── RUNS ──────────────────────────────────────────────────
     if (pathname === '/api/runs' && req.method === 'GET') {
       const db = await getReportsDb();
       const limit = parseInt(params.limit || '10', 10);
@@ -249,11 +219,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, { run });
     }
 
-    // ── CONFIG ────────────────────────────────────────────────
     if (pathname === '/api/config' && req.method === 'GET') {
       const db = await getDb();
       const docs = await db.collection('app_config').find({}).toArray();
-      // Redact sensitive values
       const config = docs.map(doc => {
         const isSecret = /key|secret|token|password|uri/i.test(doc.key);
         return {
@@ -282,7 +250,6 @@ const server = http.createServer(async (req, res) => {
     return error(res, err.message, 500);
   }
 
-  // Fallback
   res.writeHead(404, { 'Content-Type': 'text/plain' });
   res.end('Not Found');
 });

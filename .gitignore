@@ -13,6 +13,8 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.sqlite
+data/*.xlsx
+data/*.inspect.ndjson
 
 # ─── Archived HTML Reports ────────────────────────────────────
 reports/report_*.html

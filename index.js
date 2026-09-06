@@ -1,7 +1,4 @@
 'use strict';
-/**
- * Daily Stock Intelligence Pipeline
- */
 
 require('dotenv').config();
 const cron = require('node-cron');
@@ -11,15 +8,12 @@ const path = require('path');
 const { buildStockUniverse } = require('./src/watchlist');
 const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
 const { processStock } = require('./src/stock');
-const { buildGeminiPrompt, generateReport, renderHtml } = require('./src/llm');
+const { buildReportPrompt, generateReport, renderHtml } = require('./src/llm');
 const { sendReport } = require('./src/email');
 const { saveDailyDataToMongo } = require('./src/mongo');
 const { loadConfig } = require('./src/config');
 const { closeClient } = require('./src/mongoClient');
 
-// ──────────────────────────────────────────────
-// Helpers
-// ──────────────────────────────────────────────
 function fmtDate(d = new Date()) {
   return d.toLocaleDateString('en-IN', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
@@ -29,9 +23,6 @@ function fmtDate(d = new Date()) {
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-// ──────────────────────────────────────────────
-// Error Handling Dispatch
-// ──────────────────────────────────────────────
 async function sendErrorEmail(error, phase) {
   const isDryRun = process.argv.includes('--dry-run');
   if (isDryRun) {
@@ -60,27 +51,27 @@ async function sendErrorEmail(error, phase) {
   }
 }
 
-// ──────────────────────────────────────────────
-// Core Pipeline
-// ──────────────────────────────────────────────
 async function run() {
+  const isTest = process.argv.includes('--test');
+  if (isTest && process.argv.includes('--dry-run')) {
+    throw new Error('The full pipeline test sends email. Run test-email without --dry-run.');
+  }
+  const testErrors = [];
+  const testWarnings = [];
   let currentPhase = 'Initialization';
   try {
     console.log('\n' + '═'.repeat(60));
     console.log(' Daily Stock Intelligence — ' + new Date().toISOString());
     console.log('═'.repeat(60));
 
-    // ── 0. Load runtime config from MongoDB ──────────────────
     currentPhase = 'Loading Config';
     console.log('\n[Phase 0] Loading runtime config…');
     await loadConfig();
 
-    // ── 1. Read MongoDB → build stock universe ────────────────
     currentPhase = 'Building Stock Universe';
     console.log('\n[Phase 1] Building stock universe…');
     const stockUniverse = await buildStockUniverse();
 
-    // ── 2. Macro context (parallel) ───────────────────────────
     currentPhase = 'Fetching Macro Context';
     console.log('\n[Phase 2] Fetching macro context…');
     const [macroMarketsResult, macroNewsResult] = await Promise.all([
@@ -90,42 +81,32 @@ async function run() {
     const { macro_markets_text } = macroMarketsResult;
     const { macro_news_text } = macroNewsResult;
     console.log('  → macro_status:', macroMarketsResult.macro_status);
+    if (macroMarketsResult.macro_status !== 'ok') testErrors.push('Macro market data unavailable');
+    if (macro_news_text === 'MACRO NEWS: Unavailable.') testWarnings.push('Macro news unavailable');
 
-    // ── 3. Per-stock loop (Fault-Tolerant & Deduplicated) ───────
     currentPhase = 'Processing Stocks';
     console.log('\n[Phase 3] Processing stock universe (Stage 1-4)…');
     const processedStocks = [];
-    const globalSeenArticles = new Set();
 
     if (stockUniverse.length > 0) {
       for (let i = 0; i < stockUniverse.length; i++) {
         const stockConfig = stockUniverse[i];
-        try {
-          const stockModel = await processStock(stockConfig, globalSeenArticles);
-          processedStocks.push(stockModel);
-        } catch (err) {
-          console.error(`  ✗ Error processing ${stockConfig.stock}:`, err.message);
-          processedStocks.push({
-            stock: stockConfig.stock,
-            ticker: stockConfig.stock,
-            sector: stockConfig.sector_summary || null,
-            exposures: stockConfig.exposures || [],
-            price: { current_price: null, prev_close: null, status: 'failed' },
-            fundamentals: {},
-            news: [],
-            metrics: { pct_change_1d: null, pct_change_5d: null, avg_sentiment: 0 },
-            quality_gate: { status: 'DEGRADED', warnings: [`Fatal error: ${err.message}`] }
-          });
+        const stockModel = await processStock(stockConfig);
+        processedStocks.push(stockModel);
+        if (stockModel.quality_gate.status === 'DEGRADED' || stockModel.price.current_price == null) {
+          testErrors.push(`${stockModel.stock}: stock processing failed or price unavailable`);
+        }
+        for (const warning of stockModel.quality_gate.warnings || []) {
+          testWarnings.push(`${stockModel.stock}: ${warning}`);
         }
 
         if (i < stockUniverse.length - 1) await sleep(1000);
       }
     }
 
-    // ── 4. Build LLM prompt ──────────────────────────────────
     currentPhase = 'Building LLM Prompt';
     console.log('\n[Phase 4] Building LLM prompt with data-quality gates…');
-    const { prompt, _degraded } = buildGeminiPrompt({
+    const { prompt, _degraded } = buildReportPrompt({
       stocks: processedStocks,
       macroMarketsText: macro_markets_text,
       macroNewsText: macro_news_text,
@@ -133,7 +114,6 @@ async function run() {
     });
     console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
 
-    // ── 5. Call LLM ──────────────────────────────────────────
     currentPhase = 'Generating LLM Report';
     console.log('\n[Phase 5] Generating report via LLM…');
     let reportText;
@@ -142,16 +122,15 @@ async function run() {
       console.log(`  → Report generated (${reportText.length} chars)`);
     } catch (err) {
       console.error('  ✗ LLM failed:', err.message);
+      testErrors.push(`LLM generation: ${err.message}`);
       reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
     }
 
-    // ── 6. Render HTML & Archive ──────────────────────────────
     currentPhase = 'Rendering HTML & Archiving';
     const reportDate = fmtDate();
-    const html = renderHtml(reportText, reportDate);
+    const html = renderHtml(reportText, reportDate, processedStocks);
     const runDateStr = new Date().toISOString().split('T')[0];
 
-    // Local report archive
     let reportFilename = `report_${runDateStr}.html`;
     try {
       const reportsDir = path.resolve('./reports');
@@ -168,11 +147,11 @@ async function run() {
       console.log(`  ✓ Saved local report snapshot to: ./reports/${reportFilename}`);
     } catch (err) {
       console.error('  ✗ Failed to save local report files:', err.message);
+      testErrors.push(`Local archive: ${err.message}`);
     }
 
-    // Remote persistent store: MongoDB Atlas
     try {
-      await saveDailyDataToMongo({
+      const archiveResult = await saveDailyDataToMongo({
         runDate: runDateStr,
         stocks: processedStocks,
         reportText,
@@ -182,11 +161,12 @@ async function run() {
         },
         tickers: stockUniverse.map(s => s.stock),
       });
+      if (!archiveResult.ok) testErrors.push(`MongoDB archive: ${archiveResult.error}`);
     } catch (mongoErr) {
       console.error('  ✗ Failed to save to MongoDB:', mongoErr.message);
+      testErrors.push(`MongoDB archive: ${mongoErr.message}`);
     }
 
-    // ── 7. Email Dispatch ─────────────────────────────────────
     currentPhase = 'Sending Email Dispatch';
     console.log('\n[Phase 6] Sending email…');
     const isDryRun = process.argv.includes('--dry-run');
@@ -194,17 +174,27 @@ async function run() {
       console.log(`  ⚠ Dry-run mode: Skipping email dispatch. View report at: ./reports/${reportFilename}`);
     } else {
       try {
-        await sendReport(html, reportDate);
+        await sendReport(html, isTest ? `${reportDate} [LOCAL TEST]` : reportDate);
         console.log('  ✓ Email sent successfully');
       } catch (err) {
         console.error('  ✗ Email failed:', err.message);
+        testErrors.push(`Email dispatch: ${err.message}`);
       }
     }
 
     console.log('\n' + '─'.repeat(60));
     console.log(' Run complete at ' + new Date().toISOString());
     console.log('─'.repeat(60) + '\n');
+    if (isTest) {
+      const status = testErrors.length ? 'FAIL' : testWarnings.length ? 'WARN' : 'PASS';
+      console.log(`[Pipeline Test] ${status}`);
+      for (const error of testErrors) console.error(`  FAIL: ${error}`);
+      for (const warning of testWarnings) console.warn(`  WARN: ${warning}`);
+      if (testErrors.length) process.exitCode = 1;
+      else console.log('  Pipeline steps completed; Resend accepted the email request. Check your inbox for delivery.');
+    }
   } catch (fatalError) {
+    if (isTest) console.error('[Pipeline Test] FAIL');
     console.error(`\n[FATAL EXCEPTION] Pipeline failed during phase: [${currentPhase}]`);
     console.error(fatalError);
     await sendErrorEmail(fatalError, currentPhase);
@@ -214,9 +204,7 @@ async function run() {
   }
 }
 
-// ──────────────────────────────────────────────
 // Entry — run now or via cron
-// ──────────────────────────────────────────────
 if (process.argv.includes('--now') || process.argv.includes('--dry-run')) {
   run().catch(err => {
     console.error('Fatal error:', err);

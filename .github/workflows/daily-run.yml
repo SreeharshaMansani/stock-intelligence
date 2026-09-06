@@ -1,7 +1,7 @@
 name: Wake and Trigger Stock Intelligence
 
 on:
-  workflow_dispatch: # Manual trigger only — daily scheduling handled by cron-job.org
+  workflow_dispatch:
 
 jobs:
   trigger:

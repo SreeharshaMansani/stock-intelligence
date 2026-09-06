@@ -111,10 +111,7 @@
     <button class="tab" onclick="showPanel('trigger', this)">🚀 Trigger</button>
   </div>
 
-  <div class="content">
-
-    <!-- WATCHLIST -->
-    <div class="panel active" id="panel-watchlist">
+  <div class="content">    <div class="panel active" id="panel-watchlist">
       <div class="card">
         <div class="card-title">Add / Update Stock</div>
         <div class="form-row">
@@ -135,10 +132,7 @@
           <tbody id="stocks-table"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
-    </div>
-
-    <!-- EXPOSURES -->
-    <div class="panel" id="panel-exposures">
+    </div>    <div class="panel" id="panel-exposures">
       <div class="card">
         <div class="card-title">Add Exposure Term</div>
         <div class="form-row">
@@ -154,10 +148,7 @@
           <tbody id="exposures-table"><tr><td colspan="3" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
-    </div>
-
-    <!-- RUNS -->
-    <div class="panel" id="panel-runs">
+    </div>    <div class="panel" id="panel-runs">
       <div class="card">
         <div class="card-title">Recent Pipeline Runs</div>
         <table>
@@ -165,10 +156,7 @@
           <tbody id="runs-table"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
-    </div>
-
-    <!-- CONFIG -->
-    <div class="panel" id="panel-config">
+    </div>    <div class="panel" id="panel-config">
       <div class="card">
         <div class="card-title">Update Config</div>
         <div class="form-row">
@@ -184,10 +172,7 @@
           <tbody id="config-table"><tr><td colspan="2" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
-    </div>
-
-    <!-- TRIGGER -->
-    <div class="panel" id="panel-trigger">
+    </div>    <div class="panel" id="panel-trigger">
       <div class="card trigger-card">
         <div class="card-title">Manual Pipeline Trigger</div>
         <p>Click below to manually trigger the daily stock intelligence pipeline.<br>This calls <code>/api/cron-trigger?force=true</code> on the Render server.</p>
@@ -202,9 +187,7 @@
 
 <script>
   let TOKEN = localStorage.getItem('admin_token') || '';
-  const BASE = '';
 
-  // Init
   document.getElementById('token-input').value = TOKEN;
   if (TOKEN) loadAll();
 
@@ -221,7 +204,7 @@
   async function api(method, path, body) {
     const opts = { method, headers: headers() };
     if (body) opts.body = JSON.stringify(body);
-    const res = await fetch(BASE + path, opts);
+    const res = await fetch(path, opts);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'API Error');
     return data;
@@ -253,7 +236,6 @@
     }
   }
 
-  // ── STOCKS ──────────────────────────
   async function loadStocks() {
     try {
       const data = await api('GET', '/api/stocks');
@@ -298,7 +280,6 @@
     } catch (e) { toast(e.message, true); }
   }
 
-  // ── EXPOSURES ───────────────────────
   async function loadExposures() {
     try {
       const data = await api('GET', '/api/exposures');
@@ -335,7 +316,6 @@
     } catch (e) { toast(e.message, true); }
   }
 
-  // ── RUNS ────────────────────────────
   async function loadRuns() {
     try {
       const data = await api('GET', '/api/runs');
@@ -352,7 +332,6 @@
     } catch (e) { console.warn('loadRuns:', e.message); }
   }
 
-  // ── CONFIG ──────────────────────────
   async function loadConfig() {
     try {
       const data = await api('GET', '/api/config');
@@ -377,12 +356,11 @@
     } catch (e) { toast(e.message, true); }
   }
 
-  // ── TRIGGER ─────────────────────────
   async function triggerPipeline() {
     const el = document.getElementById('trigger-status');
     el.textContent = 'Triggering…';
     try {
-      const res = await fetch(BASE + '/api/cron-trigger?force=true');
+      const res = await fetch('/api/cron-trigger?force=true');
       const text = await res.text();
       el.textContent = `✓ Pipeline triggered. Response: ${text}`;
       toast('Pipeline triggered successfully');

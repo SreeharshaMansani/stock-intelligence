@@ -7,7 +7,7 @@ async function saveDailyDataToMongo(data) {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
     console.log('[MongoDB] MONGODB_URI not configured. Skipping remote MongoDB write.');
-    return;
+    return { ok: false, error: 'MONGODB_URI is not configured' };
   }
 
   try {
@@ -28,8 +28,10 @@ async function saveDailyDataToMongo(data) {
     const result = await collection.insertOne(document);
     const dbName = db.databaseName;
     console.log(`[MongoDB] ✓ Successfully stored daily document (ID: ${result.insertedId}) in ${dbName}.${collectionName}`);
+    return { ok: true, insertedId: result.insertedId };
   } catch (err) {
     console.error(`[MongoDB] ✗ Failed to store document to MongoDB:`, err.message);
+    return { ok: false, error: err.message };
   }
 }
 

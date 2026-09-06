@@ -1,11 +1,9 @@
 'use strict';
 
-
 const axios = require('axios');
 const { XMLParser } = require('fast-xml-parser');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-
 
 const NAME_MAP = {
   'BZ=F': 'Brent crude',
@@ -71,7 +69,6 @@ async function fetchMacroMarkets() {
     return { macro_markets_text: 'Macro markets data unavailable today.', macro_status: 'failed' };
   }
 }
-
 
 const MACRO_NEWS_URL =
   'https://news.google.com/rss/search?q=(india+OR+rbi+OR+sensex+OR+nifty)+(rate+OR+inflation+OR+sanctions+OR+war+OR+crude+OR+rupee+OR+fed+OR+oil+OR+china+OR+sebi+OR+budget)+when:2d&hl=en-IN&gl=IN&ceid=IN:en';
