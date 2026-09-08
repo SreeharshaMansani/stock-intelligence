@@ -55,27 +55,49 @@ test('observations describe direction without assigning trading instructions', (
   assert.equal(describeTrading({}), 'UNAVAILABLE');
 });
 
-test('stock prompt excludes obsolete inputs, includes company news separately, and preserves macro content', () => {
-  const item = { stock: 'DEMO.NS', trading: tradingContext(chart()),
-    fundamentals: { secret: 'FUNDAMENTAL_SENTINEL' }, news: [{ title: 'NEWS_SENTINEL' }],
-    metrics: { old: 'LONG_HISTORY_SENTINEL' }, company_news: [{ title: 'MATERIAL_EVENT', source: 'Example' }] };
-  const args = { stocks: [item], macroMarketsText: 'Original macro markets', macroNewsText: 'Original macro news' };
+test('prompt scopes news to each stock and ignores obsolete macro news', () => {
+  const stocks = [
+    { stock: 'DEMO.NS', full_name: 'Demo Limited', trading: tradingContext(chart()), company_news_status: 'AVAILABLE', company_news: [{ title: 'Demo wins a material order', source: 'Example' }] },
+    { stock: 'OTHER.NS', company_news_status: 'UNAVAILABLE', company_news: [] },
+    { stock: 'EMPTY.NS', company_news_status: 'EMPTY', company_news: [] },
+  ];
+  const args = { stocks, macroMarketsText: 'Market quotes', macroNewsText: 'OBSOLETE_MACRO_HEADLINE' };
   const prompt = buildReportPrompt(args).prompt;
-  for (const text of ['FUNDAMENTAL_SENTINEL', 'NEWS_SENTINEL', 'LONG_HISTORY_SENTINEL', 'Required action:', 'DECISION_MODEL']) assert.ok(!prompt.includes(text));
-  assert.ok(prompt.includes('Original macro markets\n\nOriginal macro news'));
-  assert.ok(prompt.includes('COMPANY_NEWS: [{"title":"MATERIAL_EVENT","source":"Example"}]'));
-  assert.ok(prompt.includes('## Possible Drivers'));
+  assert.ok(prompt.includes('Market quotes'));
+  assert.ok(!prompt.includes('OBSOLETE_MACRO_HEADLINE'));
+  assert.ok(!buildReportPrompt({ ...args, stocks: [] }).prompt.includes('OBSOLETE_MACRO_HEADLINE'));
+  const blocks = prompt.split('=== STOCK: ');
+  assert.match(blocks[1], /Demo wins a material order/);
+  assert.ok(!blocks[2].includes('Demo wins a material order'));
+  assert.match(blocks[2], /COMPANY_NEWS_STATUS: UNAVAILABLE/);
+  assert.match(blocks[3], /COMPANY_NEWS_STATUS: EMPTY/);
   assert.match(prompt, /OBSERVATION: STRENGTHENING/);
-  assert.equal(buildReportPrompt({ ...args, stocks: [{ ...item, fundamentals: {}, news: [] }] }).prompt, prompt);
+  assert.ok(prompt.includes('News: {'));
+  assert.ok(!prompt.includes('## Possible Drivers'));
 });
 
-test('HTML presents descriptive observations, session context, levels, and separate possible drivers', () => {
-  const html = renderHtml('## Market Pulse\nOriginal macro summary\n## Stocks\n**DEMO.NS** — ₹110 (+1.85% / +10%) — **[STRENGTHENING]**\n_Session: 2026-09-04; volume: 600, 2x prior-five average_\n→ Both observed moves are positive.\nLevels: Prior-five low ₹98 and high ₹110; observed range boundaries.\n## Possible Drivers\n- **DEMO.NS** — Won a material order — Example: may affect near-term business activity.', '2026-09-05');
-  assert.match(html, /Original macro summary/);
-  assert.match(html, /STRENGTHENING/);
-  assert.match(html, /Levels to watch:/);
+function card(ticker, news) {
+  return '**' + ticker + '** — ₹110 (+1.85% / +10%) — **[STRENGTHENING]**\n_Session: 2026-09-04; volume: 600, 2x prior-five average_\n→ Both observed moves are positive.\nLevels: Prior-five low ₹98 and high ₹110; observed range boundaries.' + (news == null ? '' : '\nNews: ' + news);
+}
+
+test('HTML keeps different company news inside the corresponding stock cards', () => {
+  const html = renderHtml('## Market Pulse\nMarket quotes summary\n## Stocks\n' + card('DEMO.NS', 'Demo won an order — Example, 2026-09-04: may increase revenue.') + '\n' + card('OTHER.NS', 'Other opened a factory — Daily, 2026-09-04: may expand capacity.'), '2026-09-05');
+  const cards = html.slice(html.indexOf('DETAILED STOCK ANALYSIS'));
+  const first = cards.slice(0, cards.indexOf('>OTHER.NS</a>'));
+  const second = cards.slice(cards.indexOf('>OTHER.NS</a>'));
+  assert.match(first, /Demo won an order/);
+  assert.ok(!first.includes('Other opened a factory'));
+  assert.match(second, /Other opened a factory/);
+  assert.ok(!second.includes('Demo won an order'));
+  assert.match(html, /Company news:/);
   assert.match(html, /Prior-five low ₹98/);
-  assert.match(html, /POSSIBLE DRIVERS/);
-  assert.match(html, /Won a material order/);
-  assert.ok(!/>BUY<|>HOLD<|>SELL<|Catalyst:|DECISION HEATMAP/.test(html));
+  assert.ok(!html.includes('POSSIBLE DRIVERS'));
+});
+
+test('missing news line does not consume the next stock and news HTML is escaped', () => {
+  const html = renderHtml('## Stocks\n' + card('DEMO.NS') + '\n' + card('OTHER.NS', '<script>alert(1)</script>'), '2026-09-05');
+  assert.match(html, /News analysis was not included/);
+  assert.match(html, />OTHER.NS<\/a>/);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;script&gt;'));
 });

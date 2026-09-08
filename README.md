@@ -1,6 +1,6 @@
 # 📊 Daily Stock Intelligence
 
-A daily report on your existing holdings, using the latest trading session and the previous five sessions of price and volume data. Stock cards show full names, tickers, trading observations, and observed range levels. A separate market summary retains macro quotes and news. The pipeline generates an HTML email and saves local and MongoDB archives. Weekday morning runs can be scheduled for 7:00 AM IST; delivery follows processing.
+A daily report on your existing holdings, using the latest trading session and the previous five sessions of price and volume data. Stock cards show full names, tickers, trading observations, and observed range levels. Each stock includes its own news context and relevance. A separate market summary uses market quotes only; macro news is not collected. The pipeline generates an HTML email and saves local and MongoDB archives. Weekday morning runs can be scheduled for 7:00 AM IST; delivery follows processing.
 
 ---
 
@@ -9,7 +9,7 @@ A daily report on your existing holdings, using the latest trading session and t
 ```
 [ Stage 1: Raw Collection ]
   │  • Yahoo Finance daily chart bars for each holding
-  │  • Recent company headlines plus separate macro quotes and headlines
+  │  • Per-stock company headlines plus separate market quotes
   ▼
 [ Stage 2: Normalization ]
   │  • Missing numeric values remain null; valid zeros are preserved
@@ -24,7 +24,7 @@ A daily report on your existing holdings, using the latest trading session and t
   │  • Attach warnings for unavailable inputs
   ▼
 [ LLM Synthesis ]
-  │  • Trading-only stock observations; significant news in Possible Drivers
+  │  • Trading observations and company-specific news inside each stock card
   │  • Describes recent trading: STRENGTHENING, WEAKENING, MIXED, UNAVAILABLE
   ▼
 [ Output & Storage ]
@@ -33,7 +33,7 @@ A daily report on your existing holdings, using the latest trading session and t
   • Local HTML/JSON snapshots in reports/
 ```
 
-Stock collection fetches daily trading bars and a two-day company-news feed. Yahoo's one-month response supplies enough sessions around weekends and holidays; only the latest six timestamp-aligned bars are retained. News never changes a stock's trading observation. The report includes it only in a separate **Possible Drivers** section when a clearly significant company event, or a directly relevant parent, subsidiary, rival, customer, or supplier event, is identified. Macro news uses its own two-day query and the first 12 items.
+Stock collection fetches daily trading bars and a two-day company-news feed for each holding (up to eight distinct headlines). Yahoo's one-month response supplies enough sessions around weekends and holidays; only the latest six timestamp-aligned bars are retained. Every stock card includes its own news context: relevant developments, source, date, and likely business relevance. News coverage varies with the evidence, while the observation label stays based on price changes. Collection failures and empty searches are reported distinctly. Full articles are not fetched. Macro news is not collected or passed to the model.
 
 Collector quality checks measure trading-data availability: PASS requires a price, daily and five-session changes, session and prior-five ranges, and a volume comparison. Missing fields produce PARTIAL with specific warnings; an unexpected processing exception produces DEGRADED. These checks do not validate source accuracy or enforce the LLM's output format.
 
@@ -52,7 +52,7 @@ Collector quality checks measure trading-data availability: PASS requires a pric
        ▼                                      ▼
   🍃 MongoDB Atlas                      🌐 Company & Market Data
   • stock_intelligence_data             • Yahoo Finance (Daily bars & macro quotes)
-    - stocks_config (Holdings)          • Google News RSS (Company + macro news)
+    - stocks_config (Holdings)          • Google News RSS (Per-stock company news)
     - app_config (Runtime settings)
   • stock_intelligence_reports
     - daily_reports (Report archives)
@@ -62,7 +62,7 @@ Collector quality checks measure trading-data availability: PASS requires a pric
                        ▼
             ┌─────────────────────┐
             │      LLM Engine     │  Describes recent stock trading;
-            │ (Gemini / OpenAI)   │  filters news into Possible Drivers
+            │ (Gemini / OpenAI)   │  explains news within each stock card
             └──────────┬──────────┘
                        │
                        ▼
@@ -87,8 +87,8 @@ The dashboard listens only on `127.0.0.1`. Its manual trigger starts the pipelin
 | **Database** | MongoDB Atlas (Dual-DB Layout) | Watchlist (`_data`) and historical reports (`_reports`) |
 | **Admin UI** | Vanilla HTML / CSS / JS | `public/dashboard.html`, served at `/` by the Node.js server |
 | **Market Data** | Yahoo Finance (v8 chart) | Daily price and volume bars; availability varies |
-| **Macro / News** | Google News RSS & Yahoo Finance | Macro quotes and recent macro headlines |
-| **AI Intelligence** | Gemini / OpenAI / Groq | Trading observations and macro summaries with provider fallbacks |
+| **Market / News** | Google News RSS & Yahoo Finance | Market quotes and per-stock company headlines |
+| **AI Intelligence** | Gemini / OpenAI / Groq | Trading observations and per-stock news context with provider fallbacks |
 | **Email Delivery** | Resend REST API (HTTPS Port 443) | Mobile-responsive HTML market brief |
 | **Project Website** | GitHub Pages (`index.html`) | Static project overview; no backend connection required |
 
@@ -206,7 +206,7 @@ The admin page is `public/dashboard.html`, served only on `127.0.0.1` at `http:/
 
 ## Trading Observations
 
-The Excel Stocks sheet represents existing holdings. Stock cards use only the latest trading session and the previous five sessions of price and volume data. The five-session change compares the latest price with the close five sessions earlier. Company news cannot change these observations. A separate **Possible Drivers** section includes only clearly significant recent company events or directly relevant events involving a named parent, subsidiary, rival, customer, or supplier. If none qualifies, the section says so. The macro section remains separate.
+The Excel Stocks sheet represents existing holdings. Each stock card combines the latest session and previous five sessions of trading data with its own company-news explanation. The five-session change compares the latest price with the close five sessions earlier. Company news adds context without changing the price-based observation label. Each card reports relevant developments and why they may matter, or the specific news availability state. There is no shared news section and no macro-news feed.
 
 | Observation | Meaning |
 |---|---|

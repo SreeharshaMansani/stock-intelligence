@@ -52,11 +52,12 @@ async function collectRawStockData(stockConfig) {
   const news = newsResult.status === 'fulfilled' ? newsResult.value : { articles: [], diagnostic: 'Company news: collection failed' };
   return {
     stockConfig, rawChart, resolvedTicker, news: news.articles,
+    newsStatus: news.diagnostic ? 'UNAVAILABLE' : news.articles.length ? 'AVAILABLE' : 'EMPTY',
     diagnostics: [sourceFailure('Yahoo price', result, rawChart), news.diagnostic].filter(Boolean),
   };
 }
 
-function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics, news }) {
+function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics, news, newsStatus }) {
   const meta = rawChart?.meta || {};
   const trading = tradingContext(rawChart);
   return {
@@ -72,6 +73,7 @@ function normalizeStockData({ stockConfig, rawChart, resolvedTicker, diagnostics
     },
     trading,
     company_news: news,
+    company_news_status: newsStatus || (news?.length ? 'AVAILABLE' : 'EMPTY'),
     timestamps: { collected_at: new Date().toISOString() },
   };
 }
@@ -111,6 +113,7 @@ async function processStock(stockConfig) {
       price: { current_price: null, status: 'failed' },
       trading: tradingContext(null),
       company_news: [],
+      company_news_status: 'UNAVAILABLE',
       quality_gate: { status: 'DEGRADED', has_price: false, warnings: [`Fatal collection failure: ${err.message}`] },
     };
   }

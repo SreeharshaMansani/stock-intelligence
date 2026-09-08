@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { buildStockUniverse } = require('./src/watchlist');
-const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
+const { fetchMacroMarkets } = require('./src/macro');
 const { processStock } = require('./src/stock');
 const { buildReportPrompt, generateReport, renderHtml } = require('./src/llm');
 const { sendReport } = require('./src/email');
@@ -74,15 +74,10 @@ async function run() {
 
     currentPhase = 'Fetching Macro Context';
     console.log('\n[Phase 2] Fetching macro context…');
-    const [macroMarketsResult, macroNewsResult] = await Promise.all([
-      fetchMacroMarkets(),
-      fetchMacroNews(),
-    ]);
+    const macroMarketsResult = await fetchMacroMarkets();
     const { macro_markets_text } = macroMarketsResult;
-    const { macro_news_text } = macroNewsResult;
     console.log('  → macro_status:', macroMarketsResult.macro_status);
     if (macroMarketsResult.macro_status !== 'ok') testErrors.push('Macro market data unavailable');
-    if (macro_news_text === 'MACRO NEWS: Unavailable.') testWarnings.push('Macro news unavailable');
 
     currentPhase = 'Processing Stocks';
     console.log('\n[Phase 3] Processing stock universe (Stage 1-4)…');
@@ -109,7 +104,6 @@ async function run() {
     const { prompt, _degraded } = buildReportPrompt({
       stocks: processedStocks,
       macroMarketsText: macro_markets_text,
-      macroNewsText: macro_news_text,
       stocksConfig: stockUniverse,
     });
     console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
@@ -123,7 +117,7 @@ async function run() {
     } catch (err) {
       console.error('  ✗ LLM failed:', err.message);
       testErrors.push(`LLM generation: ${err.message}`);
-      reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
+      reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}`;
     }
 
     currentPhase = 'Rendering HTML & Archiving';
@@ -157,7 +151,6 @@ async function run() {
         reportText,
         macro: {
           markets: macro_markets_text,
-          news: macro_news_text,
         },
         tickers: stockUniverse.map(s => s.stock),
       });

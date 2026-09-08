@@ -110,3 +110,25 @@ test('network failures stay bounded and expose their code', async () => {
   assert.equal(attempts, 3);
   assert.ok(result.quality_gate.warnings.includes('Yahoo price: ETIMEDOUT'));
 });
+
+
+test('each holding collects its own news and distinguishes empty results from failures', async () => {
+  const queries = [];
+  const stock = loadStock(mockProvider(() => chartResponse()), async config => {
+    queries.push(config.stock);
+    if (config.stock === 'FAIL.NS') throw new Error('Network failure');
+    if (config.stock === 'EMPTY.NS') return { articles: [], diagnostic: null };
+    return { articles: [{ title: config.stock + ' opens a factory' }], diagnostic: null };
+  });
+  const a = await stock.processStock({ stock: 'FIRST.NS' });
+  const b = await stock.processStock({ stock: 'SECOND.NS' });
+  const empty = await stock.processStock({ stock: 'EMPTY.NS' });
+  const failed = await stock.processStock({ stock: 'FAIL.NS' });
+  assert.deepEqual(queries, ['FIRST.NS', 'SECOND.NS', 'EMPTY.NS', 'FAIL.NS']);
+  assert.equal(a.company_news[0].title, 'FIRST.NS opens a factory');
+  assert.equal(b.company_news[0].title, 'SECOND.NS opens a factory');
+  assert.equal(a.company_news_status, 'AVAILABLE');
+  assert.equal(empty.company_news_status, 'EMPTY');
+  assert.equal(failed.company_news_status, 'UNAVAILABLE');
+  assert.equal(failed.price.current_price, 38);
+});

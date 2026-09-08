@@ -50,7 +50,7 @@ function harness(options = {}) {
 
 test('full test runs stocks through fresh generation, both archives, and email', async () => {
   const h = harness(); await h.run();
-  assert.deepEqual(h.calls, ['config', 'stocks', 'markets', 'news', 'process stock', 'prompt', 'LLM', 'render', 'local archive', 'local archive', 'MongoDB archive', 'email', 'close']);
+  assert.deepEqual(h.calls, ['config', 'stocks', 'markets', 'process stock', 'prompt', 'LLM', 'render', 'local archive', 'local archive', 'MongoDB archive', 'email', 'close']);
   assert.ok(h.logs.includes('[Pipeline Test] PASS'));
   assert.equal(h.process.exitCode, 0);
 });

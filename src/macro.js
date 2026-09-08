@@ -1,7 +1,6 @@
 'use strict';
 
 const axios = require('axios');
-const { XMLParser } = require('fast-xml-parser');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -70,48 +69,4 @@ async function fetchMacroMarkets() {
   }
 }
 
-const MACRO_NEWS_URL =
-  'https://news.google.com/rss/search?q=(india+OR+rbi+OR+sensex+OR+nifty)+(rate+OR+inflation+OR+sanctions+OR+war+OR+crude+OR+rupee+OR+fed+OR+oil+OR+china+OR+sebi+OR+budget)+when:2d&hl=en-IN&gl=IN&ceid=IN:en';
-
-function str(v) {
-  if (v == null) return '';
-  if (typeof v === 'string') return v;
-  if (typeof v === 'object') return v._ || v['#'] || JSON.stringify(v);
-  return String(v);
-}
-
-async function fetchMacroNews() {
-  try {
-    const res = await axios.get(MACRO_NEWS_URL, {
-      headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' },
-      responseType: 'text',
-      timeout: 40000,
-    });
-
-    const parser = new XMLParser({ ignoreAttributes: false, cdataPropName: '__cdata' });
-    const parsed = parser.parse(res.data);
-    const rawItems = parsed?.rss?.channel?.item || [];
-    const items = Array.isArray(rawItems) ? rawItems : [rawItems];
-
-    if (!items.length) {
-      return { macro_news_text: 'MACRO NEWS: No major macro headlines in the last 48 hours.' };
-    }
-
-    const lines = items.slice(0, 12).map(j => {
-      const raw = str(j.title || j.__cdata || '').trim();
-      const lastDash = raw.lastIndexOf(' - ');
-      const title = lastDash > 0 ? raw.substring(0, lastDash).trim() : raw;
-      const source = lastDash > 0 ? raw.substring(lastDash + 3).trim() : 'unknown';
-      return `- ${title} — ${source}`;
-    });
-
-    return {
-      macro_news_text: 'MACRO NEWS (last 48h, India + global events affecting Indian markets):\n' + lines.join('\n'),
-    };
-  } catch (err) {
-    console.error('[Macro News] Error:', err.message);
-    return { macro_news_text: 'MACRO NEWS: Unavailable.' };
-  }
-}
-
-module.exports = { fetchMacroMarkets, fetchMacroNews };
+module.exports = { fetchMacroMarkets };
