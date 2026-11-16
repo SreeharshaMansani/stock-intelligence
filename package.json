@@ -4,20 +4,17 @@
   "description": "Daily Stock Intelligence Report",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "node dashboard-server.js",
+    "serve": "node dashboard-server.js",
     "run-now": "node index.js --now",
-    "dry-run": "node index.js --now --dry-run",
+    "dry-run": "node index.js --dry-run",
     "test-email": "node index.js --now --test",
-    "test": "node --test tests/*.test.js",
-    "dashboard": "node dashboard-server.js",
-    "seed": "node scripts/seed-watchlist.js"
+    "verify-live": "node scripts/verify-live.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "axios": "^1.7.2",
     "dotenv": "^16.4.5",
-    "exceljs": "^4.4.0",
-    "fast-xml-parser": "^4.4.0",
-    "mongodb": "^7.6.0",
-    "node-cron": "^3.0.3"
+    "mongodb": "^7.6.0"
   }
 }

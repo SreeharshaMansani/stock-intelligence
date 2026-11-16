@@ -1,204 +1,72 @@
 'use strict';
-
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const { spawn } = require('child_process');
-
 require('dotenv').config();
+const http = require('node:http');
+const { createHash, timingSafeEqual } = require('node:crypto');
+const { createMongoStateStore } = require('./src/runtimeState');
+const { createTriggerRunner } = require('./src/triggerRunner');
+const { run } = require('./index');
+const { positiveInteger } = require('./src/requestBudget');
+const { closeClient } = require('./src/mongoClient');
 
-const PORT = parseInt(process.env.PORT || '3000', 10);
-const HOST = '127.0.0.1';
-
-let lastRunDate = null;
-
-const { getReportsDb, getDb } = require('./src/mongoClient');
-
-function parseBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', chunk => { body += chunk; });
-    req.on('end', () => {
-      try { resolve(body ? JSON.parse(body) : {}); }
-      catch (e) { reject(new Error('Invalid JSON body')); }
-    });
-    req.on('error', reject);
+function createTriggerServer({ secret = process.env.CRON_SECRET, getRunner } = {}) {
+  if (typeof secret !== 'string' || !/^[A-Za-z0-9_-]{32,256}$/.test(secret)) throw new Error('CRON_SECRET must contain 32–256 URL-safe characters');
+  const expected = createHash('sha256').update(`Bearer ${secret}`).digest();
+  const send = (res, status, body, headers = {}) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
+    res.end(JSON.stringify(body));
+  };
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (['/', '/wake', '/healthz'].includes(url.pathname) && ['GET', 'HEAD'].includes(req.method)) {
+        return send(res, 200, { status: 'OK', service: 'stock-intelligence' });
+      }
+      if (!['/api/cron-trigger', '/api/cron-status'].includes(url.pathname)) return send(res, 404, { error: 'NOT_FOUND' });
+      const authorization = req.headers.authorization;
+      if (typeof authorization !== 'string' || !timingSafeEqual(expected, createHash('sha256').update(authorization).digest())) {
+        return send(res, 401, { error: 'UNAUTHORIZED' });
+      }
+      if (url.pathname === '/api/cron-status') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET' });
+        const date = url.searchParams.get('date');
+        if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+            new Date(date).toISOString().slice(0, 10) !== date)) return send(res, 400, { error: 'INVALID_DATE' });
+        return send(res, 200, await (await getRunner()).status(date || undefined));
+      }
+      if (!['GET', 'POST'].includes(req.method)) return send(res, 405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, POST' });
+      if (url.search) return send(res, 400, { error: 'TRIGGER_QUERY_PARAMETERS_NOT_SUPPORTED' });
+      const result = await (await getRunner()).trigger();
+      const code = result.status === 'BUSY' ? 503 : ['ACCEPTED', 'RUNNING'].includes(result.status) ? 202 : 200;
+      return send(res, code, result, result.retryAfter ? { 'Retry-After': String(result.retryAfter) } : {});
+    } catch {
+      return send(res, 503, { error: 'TRIGGER_UNAVAILABLE' }, { 'Retry-After': '30' });
+    }
   });
 }
 
-function json(res, data, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(data));
-}
-
-function error(res, msg, status = 400) {
-  json(res, { error: msg }, status);
-}
-
-function parseUrl(url) {
-  const [pathname, query] = (url || '').split('?');
-  const params = {};
-  if (query) {
-    query.split('&').forEach(p => {
-      const [k, v] = p.split('=');
-      params[k] = decodeURIComponent(v || '');
+function startServer({ env = process.env } = {}) {
+  let runnerPromise;
+  const getRunner = () => {
+    if (!runnerPromise) runnerPromise = createMongoStateStore().then(store => createTriggerRunner({
+      store, timezone: env.TIMEZONE || 'Asia/Kolkata', maxRunsPerDay: positiveInteger(env.CRON_MAX_RUNS_PER_DAY, 3, 10),
+      execute: () => run({ env, closeDatabase: false, emailEnabled: true }),
+    })).catch(error => { runnerPromise = null; throw error; });
+    return runnerPromise;
+  };
+  const server = createTriggerServer({ secret: env.CRON_SECRET, getRunner });
+  server.listen(positiveInteger(env.PORT, 3000, 65535), '0.0.0.0', () => console.log('[HTTP] Stock Intelligence trigger server ready'));
+  const shutdown = () => {
+    const timeout = setTimeout(() => process.exit(0), 25000);
+    timeout.unref();
+    server.close(async () => {
+      try { if (runnerPromise) await (await runnerPromise).waitForIdle(); }
+      finally { await closeClient(); clearTimeout(timeout); }
     });
-  }
-  return { pathname: pathname.replace(/\/+$/, '') || '/', params };
+  };
+  process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+  return server;
 }
-
-const server = http.createServer(async (req, res) => {
-  const { pathname, params } = parseUrl(req.url);
-  console.log(`[HTTP] ${req.method} ${pathname}`);
-
-  if (pathname === '/' && req.method === 'GET') {
-    const htmlPath = path.join(__dirname, 'public', 'dashboard.html');
-    try {
-      const html = fs.readFileSync(htmlPath, 'utf8');
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(html);
-    } catch {
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('Stock Intelligence Dashboard — public/dashboard.html not found');
-    }
-    return;
-  }
-
-  // Local manual pipeline trigger.
-  if (pathname === '/api/cron-trigger' && req.method === 'POST') {
-    const isForce = params.force === 'true';
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-
-    if (lastRunDate === today && !isForce) {
-      console.log(`[Cron-Trigger] Already ran today (${today}). Skipping.`);
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('already-ran-today');
-      return;
-    }
-
-    lastRunDate = today;
-    console.log(`[Cron-Trigger] Triggering pipeline for ${today}${isForce ? ' (FORCE)' : ''}...`);
-
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('okay');
-
-    const isWindows = process.platform === 'win32';
-    const command = isWindows ? 'node.exe' : 'node';
-    const child = spawn(command, ['index.js', '--now'], { stdio: 'inherit', cwd: process.cwd() });
-    child.on('error', (err) => console.error('[Cron-Trigger] Failed:', err.message));
-    return;
-  }
-
-  try {
-    if (pathname === '/api/stocks' && req.method === 'GET') {
-      const db = await getDb();
-      const stocks = await db.collection('stocks_config').find({}).sort({ ticker: 1 }).toArray();
-      return json(res, { stocks });
-    }
-
-    if (pathname === '/api/stocks' && req.method === 'POST') {
-      const body = await parseBody(req);
-      if (!body.ticker) return error(res, 'ticker is required');
-      const db = await getDb();
-      const doc = {
-        ticker: body.ticker.trim(),
-        simple: body.simple || '',
-        query: body.query || '',
-        aliases: body.aliases || [],
-        sector_summary: body.sector_summary || '',
-        active: body.active !== false,
-      };
-      await db.collection('stocks_config').updateOne(
-        { ticker: doc.ticker },
-        { $set: doc },
-        { upsert: true }
-      );
-      return json(res, { ok: true, stock: doc }, 201);
-    }
-
-    const stockMatch = pathname.match(/^\/api\/stocks\/(.+)$/);
-    if (stockMatch && req.method === 'PUT') {
-      const ticker = decodeURIComponent(stockMatch[1]);
-      const body = await parseBody(req);
-      const db = await getDb();
-      const update = {};
-      if (body.simple !== undefined) update.simple = body.simple;
-      if (body.query !== undefined) update.query = body.query;
-      if (body.aliases !== undefined) update.aliases = body.aliases;
-      if (body.sector_summary !== undefined) update.sector_summary = body.sector_summary;
-      if (body.active !== undefined) update.active = body.active;
-      const result = await db.collection('stocks_config').updateOne({ ticker }, { $set: update });
-      if (result.matchedCount === 0) return error(res, 'Stock not found', 404);
-      return json(res, { ok: true, modified: result.modifiedCount });
-    }
-
-    if (stockMatch && req.method === 'DELETE') {
-      const ticker = decodeURIComponent(stockMatch[1]);
-      const db = await getDb();
-      await db.collection('stocks_config').updateOne({ ticker }, { $set: { active: false } });
-      return json(res, { ok: true, deactivated: ticker });
-    }
-
-    if (pathname === '/api/runs' && req.method === 'GET') {
-      const db = await getReportsDb();
-      const limit = parseInt(params.limit || '10', 10);
-      const runs = await db.collection('daily_reports')
-        .find({})
-        .sort({ created_at: -1 })
-        .limit(limit)
-        .project({ run_date: 1, created_at: 1, stock_count: 1, tickers: 1 })
-        .toArray();
-      return json(res, { runs });
-    }
-
-    const runMatch = pathname.match(/^\/api\/runs\/(.+)$/);
-    if (runMatch && req.method === 'GET') {
-      const date = runMatch[1];
-      const db = await getReportsDb();
-      const run = await db.collection('daily_reports').findOne({ run_date: date }, { sort: { created_at: -1 } });
-      if (!run) return error(res, 'Run not found', 404);
-      return json(res, { run });
-    }
-
-    if (pathname === '/api/config' && req.method === 'GET') {
-      const db = await getDb();
-      const docs = await db.collection('app_config').find({}).toArray();
-      const config = docs.map(doc => {
-        const isSecret = /key|secret|token|password|uri/i.test(doc.key);
-        return {
-          key: doc.key,
-          value: isSecret ? '••••••' + (doc.value || '').slice(-4) : doc.value,
-          _id: doc._id,
-        };
-      });
-      return json(res, { config });
-    }
-
-    if (pathname === '/api/config' && req.method === 'PUT') {
-      const body = await parseBody(req);
-      if (!body.key) return error(res, 'key is required');
-      const db = await getDb();
-      await db.collection('app_config').updateOne(
-        { key: body.key },
-        { $set: { key: body.key, value: body.value } },
-        { upsert: true }
-      );
-      return json(res, { ok: true, key: body.key });
-    }
-
-  } catch (err) {
-    console.error('[API Error]', err.message);
-    return error(res, err.message, 500);
-  }
-
-  res.writeHead(404, { 'Content-Type': 'text/plain' });
-  res.end('Not Found');
-});
-
-server.listen(PORT, HOST, () => {
-  console.log('═'.repeat(60));
-  console.log(`Stock Intelligence local server at http://localhost:${PORT}`);
-  console.log(`  Admin Dashboard : http://localhost:${PORT}/`);
-  console.log(`  Manual Trigger  : Dashboard button (POST /api/cron-trigger)`);
-  console.log('═'.repeat(60));
-});
+if (require.main === module) {
+  try { startServer(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+}
+module.exports = { createTriggerServer, startServer };

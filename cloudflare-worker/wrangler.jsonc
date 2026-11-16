@@ -1,0 +1,11 @@
+{
+  "name": "stock-intelligence-scheduler",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "vars": {
+    "TRIGGER_URL": "https://stock-intelligence-yjsf.onrender.com/api/cron-trigger"
+  },
+  "triggers": {
+    "crons": ["30 1 * * MON-FRI", "40 1 * * MON-FRI", "50 1 * * MON-FRI"]
+  }
+}
