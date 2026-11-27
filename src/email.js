@@ -1,49 +1,33 @@
 'use strict';
 const axios = require('axios');
+const { normalizeEmail } = require('./watchlist');
+const configError = message => Object.assign(new Error(message), { code: 'EMAIL_CONFIG_ERROR' });
 
-
-async function sendReport(html, date) {
-  let apiKey = '';
-  let to = [];
-  let from = 'Stock Intelligence Bot <onboarding@resend.dev>';
-
-  try {
-    const { getConfig } = require('./config');
-    apiKey = getConfig('RESEND_API_KEY') || process.env.RESEND_API_KEY;
-    const toStr = getConfig('REPORT_TO') || process.env.REPORT_TO || '';
-    to = toStr.split(',').map(e => e.trim()).filter(Boolean);
-    from = getConfig('RESEND_FROM_EMAIL') || process.env.RESEND_FROM_EMAIL || from;
-  } catch {
-    apiKey = process.env.RESEND_API_KEY;
-    to = (process.env.REPORT_TO || '').split(',').map(e => e.trim()).filter(Boolean);
-    from = process.env.RESEND_FROM_EMAIL || from;
+// Validate settings once; the sender returns an accepted message ID or throws.
+function createResendTransport(env = process.env, { http = axios } = {}) {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  const from = env.RESEND_FROM_EMAIL?.trim();
+  if (!apiKey || !from || /\s/.test(apiKey)) {
+    throw configError('Set RESEND_API_KEY and RESEND_FROM_EMAIL in the server environment');
   }
-  const subject = `📊 Stock Intelligence — ${date}`;
 
-  const cleanApiKey = apiKey.trim().replace(/^['"]|['"]$/g, '');
-
-  console.log(`[Email] Sending email via Resend HTTP REST API to ${to.join(', ')}...`);
-
-  try {
-    const res = await axios.post('https://api.resend.com/emails', {
-      from: from,
-      to: to,
-      subject: subject,
-      html: html
+  return async ({ to, subject, html, text = '', idempotencyKey }) => {
+    const recipient = normalizeEmail(to);
+    if (!recipient) throw configError('A single valid recipient is required');
+    if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9/_-]{1,256}$/.test(idempotencyKey)) {
+      throw configError('A valid idempotency key is required');
+    }
+    const { data } = await http.post('https://api.resend.com/emails', {
+      from, to: [recipient], subject, html, text,
     }, {
-      headers: {
-        'Authorization': `Bearer ${cleanApiKey}`,
-        'Content-Type': 'application/json'
-      },
-      timeout: 40000
-    });
-
-    console.log(`[Email] ✓ Report sent via Resend API to ${to.join(', ')} (ID: ${res.data?.id})`);
-  } catch (err) {
-    const detail = err.response?.data?.message || err.message;
-    console.error(`[Email] ✗ Resend API error (${err.response?.status || 'Network'}): ${detail}`);
-    throw new Error(`Resend: ${detail}`);
-  }
+      headers: { Authorization: `Bearer ${apiKey}`, 'Idempotency-Key': idempotencyKey },
+      timeout: 40000, maxRedirects: 0, maxContentLength: 100000,
+    }).catch(() => ({ data: null })); // A failed request cannot confirm acceptance.
+    if (data?.error || typeof data?.id !== 'string' || !data.id.trim()) {
+      throw Object.assign(new Error('Resend did not confirm email acceptance; reconcile before resending'), { code: 'EMAIL_UNCONFIRMED' });
+    }
+    return data.id;
+  };
 }
 
-module.exports = { sendReport };
+module.exports = { createResendTransport };

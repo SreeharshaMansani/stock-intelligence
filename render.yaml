@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: stock-intelligence
+    runtime: node
+    plan: free
+    buildCommand: npm ci --ignore-scripts && node scripts/check-syntax.js
+    startCommand: npm run check-config && npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: INDIAN_API_KEY
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: REVIEW_LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: TIMEZONE
+        value: Asia/Kolkata

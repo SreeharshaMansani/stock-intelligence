@@ -1,0 +1,25 @@
+name: Run stock reports
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REPORT_SERVICE_URL: ${{ vars.REPORT_SERVICE_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Start today's report batch
+        shell: bash
+        run: |
+          : "${REPORT_SERVICE_URL:?Set the REPORT_SERVICE_URL repository variable}"
+          : "${CRON_SECRET:?Set the CRON_SECRET repository secret}"
+          curl --fail-with-body --silent --show-error \
+            --retry 5 --retry-delay 10 --max-time 30 \
+            --request POST \
+            --header "Authorization: Bearer ${CRON_SECRET}" \
+            "${REPORT_SERVICE_URL%/}/api/cron-trigger"

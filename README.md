@@ -1,232 +1,76 @@
-# 📊 Daily Stock Intelligence
+# Stock Intelligence
 
-A daily report on your existing holdings, using the latest trading session and the previous five sessions of price and volume data. Stock cards show full names, tickers, trading observations, and observed range levels. A separate market summary retains macro quotes and news. The pipeline generates an HTML email and saves local and MongoDB archives. Weekday morning runs can be scheduled for 7:00 AM IST; delivery follows processing.
+Stock Intelligence reads each user's email and stocks from one MongoDB document. It collects IndianAPI evidence, calculates daily and five-session price direction, and asks a writer and reviewer to produce a cited report. It saves the report before emailing that user, then processes the next user. Partial reports mark final writer corrections and omit invalid or unfinished analysis. See [ARCHITECTURE.md](ARCHITECTURE.md) for the flow and recovery rules.
 
----
+## Setup and watchlists
 
-## 4-Stage Pipeline Architecture
+Use Node.js 22.20 or a newer Node.js 22 release and install with `npm ci`. Copy `.env.example` to `.env` and set `MONGODB_URI`, `INDIAN_API_KEY`, `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` for report delivery and email sign-in. Resend requires a `from` address in addition to the API key. Use a sender on a domain you have verified in Resend. The watchlist uses `MONGODB_DATA_DB_NAME`, the legacy `MONGODB_DB_NAME`, or `stock_intelligence_data`, in that order. Provider keys stay on the server.
 
+The `user_watchlists` collection stores `{ _id, email, active, stocks }`. Each stock has a `ticker` and can retain `simple` (a company or fund name) and `aliases`. Legacy `query` fields are ignored. Use the full company or fund name if a provider response needs name-based identity verification. The scheduler skips paused users and empty lists. New additions are limited to 50 stocks per user. Watchlists are managed on the web; the obsolete spreadsheet template has been removed.
+
+For local use, leave `CRON_SECRET` blank; cron endpoints are disabled. Production uses `NODE_ENV=production` and requires the matching Worker secret. Run `npm start` and open `http://localhost:3000/watchlist` to manage the owner's list locally. Verify the owner's email, then add or remove stocks and pause or resume reports on that page. If your stocks still live in the old `stocks_config` collection, add them through the web interface before enabling the new scheduler. Cut over between reporting days so the old and new schedulers cannot both email a report for the same day.
+
+For local report commands, set `OWNER_USER_ID` in `.env` to the `_id` of the owner's verified account in MongoDB's `user_watchlists` collection. Find the document by the email used during sign-in and copy the ID as text. For new accounts use the 24-character hex value inside `ObjectId(...)`. Existing UUIDs still work, and an existing account with `_id: "owner"` is used by default. The CLI reads that account and accepts only `--now`, `--dry-run`, `--now --test`, and `--help`.
+
+For a legacy **string** `_id` containing exactly 24 hexadecimal characters, prefix the value with `string:` in `OWNER_USER_ID`. Also prefix any legacy string ID already starting with `string:` once more. This distinguishes those records from ObjectIds with the same text. Existing browser sessions must sign in again after this update because the earlier session format did not preserve that distinction.
+
+Users open `/watchlist`, request a six-digit email code, and sign in to manage their own stocks and pause or resume reports. Codes expire after 10 minutes and allow five attempts each. Requests are limited to one per address per minute and 30 per service per clock hour. A verified session lasts 24 hours. Use HTTPS in deployment. The page and API are served from the same origin.
+
+## Evidence and review
+
+Lookup uses the ticker first. An explicit stock-not-found response permits one name fallback; every successful response must pass identity checks. `/stock` supplies company data, financials, corporate actions and news; `/historical_data` supplies daily closes; `/historical_stats` supplies ratios. No separate news request is made.
+
+Fresh collection uses up to three IndianAPI calls for an ordinary NSE stock, excluding lookup fallback and retries. ETFs skip corporate ratios. Raw responses stay in memory for collection, and each report date starts with fresh data. Collection saves each completed company's processed evidence as `DATA_COLLECTING`, so a timeout resumes with the unfinished company instead of starting the list again. A canceled in-flight company is retried. Once collection finishes, a same-day run can reuse the `AI_PENDING` evidence checkpoint or an already completed report. If every company lacks usable evidence, `DATA_PENDING` still recollects on the next attempt.
+
+News is limited to three matching items from the last three days. Relevant articles mentioning multiple companies are retained with attribution warnings; claims about other companies remain prohibited. Publisher articles are not downloaded: headline-only and provider-summary access is explicitly labeled.
+
+Both AI calls receive the same facts, citation IDs, source text, dates, units and limitations. Prompts omit repeated source metadata, which stored reports retain. Prompts sort companies by ID while the report keeps watchlist order. Before a report is saved, changing models starts a distinct analysis and transport tuning can reuse the existing checkpoint.
+
+ETF names normalize ETF and Exchange Traded Fund without discarding issuer or asset names. A verified ETF without a provider exchange symbol can retain its exchange-specific snapshot quote; session date and returns remain unavailable. Unlabelled changes and technical averages are not substituted for historical returns. Operating-company financials and financial health are `NOT_APPLICABLE` for ETFs.
+
+HTML and text reports show the latest verified price session. For `.BO` tickers, the report uses an available BSE quote and leaves daily and five-session returns unavailable. The historical price feed uses an NSE symbol and does not accept an exchange parameter. Snapshot quotes without a timestamp are explicitly marked unverified. [IndianAPI historical price reference](https://pro.indianapi.in/)
+
+Price Momentum uses daily and five-session price direction. Financial observations compare available adjacent annual periods of the same metric and unit. Financial Health is currently `NOT_ASSESSED`: no sector-specific health rubric is configured, and price gains are never treated as evidence of financial health.
+
+Generator and reviewer both return JSON only. Normally one generation and one review cover the watchlist. Shared runtime JSON holds each company's draft, acceptance marker, review issues and readiness for review. Sequential awaited calls give only one role access at a time; the MongoDB lease prevents overlapping production pipelines. Only unaccepted companies are retried. The writer makes the initial draft, then the reviewer leads the correction loop once a valid draft is ready. The saved analysis allows **four writer attempts and three reviewer attempts, including transport retries**, and stops early when all companies are accepted. When all seven calls are used and the writer goes last, the final correction goes into the partial report if it passes the JSON and evidence checks. It is labeled as a final writer correction without reviewer approval. The old `LLM_MAX_ATTEMPTS` setting is no longer used. Code checks structure, company IDs, citations, quoted excerpts and section lengths. Factual judgments depend on the AI reviewer. Explanation limits remain 120 words for review, 60 for news and 50 each for catalysts and watch-outs, with at most three claims per section.
+
+MongoDB `pipeline_state` holds 48-hour checkpoints and expiring provider cooldowns. Each attempt is reserved before its provider call; drafts and verdicts are saved before the next stage. Resuming retains role counters and accepted companies. A malformed reviewer response retries review of the same draft. Completed `APPROVED` and `PARTIAL` analyses are reused for identical evidence, report date, prompt and model settings. The final JSON and HTML distinguish reviewer approval, validated final writer corrections, and omitted analysis.
+
+Quota/provider failures pause at `AI_PENDING` while attempts remain; rerun `npm run run-now` to resume. Reaching a role's limit completes a `PARTIAL` report when outstanding companies cannot progress. Rejected text is never presented as approved analysis. `Retry-After`, provider cooldowns and the 20-minute run deadline remain enforced. Company-specific collection errors retain available evidence from other companies. The MongoDB lease prevents overlapping production runs.
+
+If no company has usable market, financial, news or event evidence, the run saves `DATA_PENDING` and makes no LLM calls. If the market-data provider supplied a cooldown, the next scheduled attempt waits for it. A partial data outage still allows an explicitly incomplete report covering the available evidence.
+
+Provider cooldowns are persisted separately from report checkpoints. Reordering a watchlist or switching models on the same endpoints/credentials does not clear a cooldown. Writer and reviewer provider identities are recorded separately; changing one provider does not clear the other provider's cooldown. Both configured AI providers must be available before new AI calls proceed, and the same seven-call budget covers both roles. IndianAPI and LLM cooldowns are separate. HTTP 429 follows `Retry-After`, or 60 seconds if absent; authentication failures and exhausted transient retries pause new requests for 60 seconds. Dry-run cooldowns are in memory only. The seven-call ceiling applies to each saved analysis, including resumed attempts; a hard daily ceiling across different analyses is not implemented.
+
+The writer is Qwen 3.8 27B (`LLM_MODEL=qwen/qwen3.8-27b`) and the reviewer is GPT-OSS 120B (`REVIEW_LLM_MODEL=openai/gpt-oss-120b`). Set `LLM_BASE_URL=https://api.groq.com/openai/v1` and `LLM_API_KEY` to your Groq key. The reviewer can reuse that key on the same endpoint or use `REVIEW_LLM_API_KEY`. On an existing Render service, set these values in the service environment. Both models need OpenAI-compatible Chat Completions with JSON mode. `LLM_MAX_WAIT_MS` defaults to a 60-second maximum wait for an eligible retry. Tune pacing, output limits and `LLM_MAX_INPUT_CHARS` for your provider's limits. Oversized batches pause until you adjust the configuration or watchlist.
+
+The report compares the current data with the same user's last earlier regular report. The comparison can show ticker changes, price and direction changes between sessions, and new or updated confirmed events. Older reports without a snapshot support ticker comparison only.
+
+## Delivery and scheduled runs
+
+The CLI and scheduler use the server's Resend credentials to send to the one address in that user's MongoDB document. Remove obsolete recipient and Resend fallback settings from your deployment configuration during cutover. Direct `run(user)` calls leave email disabled unless requested by the caller.
+
+MongoDB `daily_reports` stores the first completed report for each user and date before any email attempt. Later executions use that saved report even if tickers, models or evidence change that day. Just before claiming delivery, the sender rechecks the user's active status, nonempty watchlist and delivery address in MongoDB. The sender atomically claims `PENDING` as `SENDING` and supplies the report ID as the Resend idempotency key. Pausing cannot recall a send already in progress. Provider acceptance becomes `SENT`. Check Resend before reconciling `UNKNOWN` or an interrupted `SENDING` record. Automatic recovery leaves these states alone.
+
+Deploy one Render Web Service using `render.yaml`, or configure the existing service with build command `npm ci --ignore-scripts && npm run check` and start command `npm run check-config && npm start`. Set the environment variables from `.env.example`, use `/healthz` for the health check, and use its HTTPS URL for `/watchlist`. The package pins the supported Node.js major; an existing Render `NODE_VERSION` override takes precedence and must also select a supported version. The MongoDB user needs read/write permissions and permission to create indexes for `pipeline_state`, `watchlist_auth` and `user_watchlists`. Render's free service can take about a minute to wake after 15 minutes of inactivity. All state needed for recovery lives in MongoDB. [Render free service behavior](https://render.com/docs/free), [Node version selection](https://render.com/docs/node-version)
+
+Before pushing, run `npm run check`, `npm run check-config`, and `npm audit --omit=dev --audit-level=high`. The configuration check is offline: it validates required settings without displaying secrets, querying MongoDB, sending email, or making provider requests. It does not establish database permissions, API quota, or Resend sender verification. The `Verify` GitHub workflow runs syntax checks, the offline test suite, and the dependency audit. The Render blueprint waits for passing CI checks before automatic deployment. For an existing Render service, apply these settings to that service rather than creating a second scheduler backend. [Render blueprint reference](https://render.com/docs/blueprint-spec)
+
+Cut over between reporting days with the old scheduler disabled. Deploy the backend first, verify `/healthz` and `/watchlist`, then configure and deploy the Worker with the matching secret and the actual HTTPS trigger URL. `/healthz` checks HTTP liveness only. Sign in again, confirm the saved stock list, and configure `OWNER_USER_ID` if using local report commands. `npm run dry-run` and `npm run verify-live` consume live provider quota; `npm run test-email` sends a real email. Enable the scheduled Worker only after those intended live checks and sender verification are complete. Never commit `.env`, Worker `.dev.vars`, or local diagnostics.
+
+Set the same `CRON_SECRET` (32–256 URL-safe characters) on Render and the Cloudflare Worker. Set the Worker's `TRIGGER_URL` to the Render HTTPS `/api/cron-trigger` URL. One Worker starts at 07:00 IST on weekdays, with recovery checks at 07:10, 07:20, 07:30, 07:50 and 08:10. Each invocation retries cold starts, polls `/api/cron-status`, and can request a recovery execution when due. It polls for up to 12 minutes, so later checks can pick up work still running when an earlier invocation ends. [Cloudflare Worker limits](https://developers.cloudflare.com/workers/platform/limits/)
+
+Each backend execution has a 20-minute window. Shutdown or expiry stops market-data and AI requests, and the next execution resumes from MongoDB. `CRON_MAX_RUNS_PER_DAY` defaults to three executions. Later executions reuse the same ordered list and skip completed, failed and skipped entries. `ATTEMPT_LIMIT` means the batch still has unfinished work after using its execution limit. If a cooldown extends past the recovery schedule, an authenticated `POST /api/cron-trigger` can resume the batch when it becomes due, within the same daily limit.
+
+Waiting for a manual pipeline's lease does not consume a scheduler execution. If a race acquires that lease after admission and before any actual pipeline work, the batch returns to pending without using its daily allowance. Batch membership now uses `daily-users:v2` to preserve account ID types; old v1 snapshots are not resumed. This rebuilds membership at cutover, while existing saved reports and delivery claims still prevent duplicate sends for unchanged account IDs. Deploy between reporting days as described above.
+
+```sh
+npm test             # offline suite using in-memory storage and fake providers
+npm run check        # JavaScript syntax checks and the offline test suite
+npm run check-config # offline configuration validation; never prints secret values
+npm run dry-run      # live data + generation/review; no email or database write
+npm run verify-live  # dry-run with local .runtime/live-verification.json diagnostics
+npm run run-now      # completed report to MongoDB, then Resend email
+npm run test-email   # isolated report run that sends a real test email
+npm start            # watchlist website and scheduled-report API
 ```
-[ Stage 1: Raw Collection ]
-  │  • Yahoo Finance daily chart bars for each holding
-  │  • Separate macro quotes and Google News RSS macro headlines
-  ▼
-[ Stage 2: Normalization ]
-  │  • Missing numeric values remain null; valid zeros are preserved
-  │  • Timestamp-aligned latest session plus five previous sessions
-  ▼
-[ Stage 3: Deterministic Math ]
-  │  • Daily & five-session changes, timestamp-aligned OHLCV bars
-  │  • Prior-five range levels and average volume for the stock report
-  ▼
-[ Stage 4: Data Quality Assessment ]
-  │  • Quality status check: PASS, PARTIAL, or DEGRADED
-  │  • Attach warnings for unavailable inputs
-  ▼
-[ LLM Synthesis ]
-  │  • Trading-only stock observations; separate macro summary
-  │  • Describes recent trading: STRENGTHENING, WEAKENING, MIXED, UNAVAILABLE
-  ▼
-[ Output & Storage ]
-  • Email Delivery via Resend API (Responsive Fintech Brief)
-  • Remote Persistent Archival in MongoDB Atlas (daily_reports)
-  • Local HTML/JSON snapshots in reports/
-```
-
-Stock collection fetches daily trading bars only. Yahoo's one-month response supplies enough sessions around weekends and holidays; only the latest six timestamp-aligned bars are retained. Macro news continues to use a separate two-day query and the first 12 items.
-
-Collector quality checks measure trading-data availability: PASS requires a price, daily and five-session changes, session and prior-five ranges, and a volume comparison. Missing fields produce PARTIAL with specific warnings; an unexpected processing exception produces DEGRADED. These checks do not validate source accuracy or enforce the LLM's output format.
-
----
-
-## System Architecture
-
-```
-  ┌─────────────────────────┐
-  │   Cloudflare Worker     │  Target triggers: 7:00, 7:10, 7:20 AM IST (Mon–Fri)
-  └────────────┬────────────┘
-               │ GET /api/cron-trigger (wakes container)
-               ▼
-  ┌─────────────────────────┐
-  │ Render Web Service      │  Runs dashboard-server.js & Admin UI
-  │ (or Local / Docker / VM)│  Spawns: node index.js --now
-  └────────────┬────────────┘
-               │
-       ┌───────┴──────────────────────────────┐
-       │                                      │
-       ▼                                      ▼
-  🍃 MongoDB Atlas                      🌐 Market Data & News
-  • stock_intelligence_data             • Yahoo Finance (Daily bars & macro quotes)
-    - stocks_config (Holdings)          • Google News RSS (Macro news)
-    - app_config (Runtime settings)
-  • stock_intelligence_reports
-    - daily_reports (Report archives)
-       │                                      │
-       └───────────────┬──────────────────────┘
-                       │
-                       ▼
-            ┌─────────────────────┐
-            │      LLM Engine     │  Describes recent stock trading;
-            │ (Gemini / OpenAI)   │  summarizes macro context separately
-            └──────────┬──────────┘
-                       │
-                       ▼
-            ┌─────────────────────┐
-            │   Output & Delivery │  - Email Dispatch (Resend API)
-            │                     │  - Local HTML/JSON archive (reports/)
-            │                     │  - Remote MongoDB Atlas Archival
-            └─────────────────────┘
-```
-
-Configure the actual trigger schedules in Cloudflare. The server acknowledges the trigger before the child process finishes, so a successful trigger response does not confirm report delivery.
-
-The report pipeline does not read exposure terms. The admin dashboard retains its existing exposure-management tools for compatibility with the separate project that maintains those records.
-
----
-
-## Tech Stack
-
-| Layer | Service / Technology | Purpose |
-|---|---|---|
-| **Runtime** | Node.js (ES6+) | Core 4-stage pipeline execution |
-| **Hosting** | Render / VPS / Docker / Local | Webhook server & CLI bot |
-| **Scheduler** | Cloudflare Worker / node-cron | External triggers or a local scheduled process |
-| **Database** | MongoDB Atlas (Dual-DB Layout) | Watchlist (`_data`) and historical reports (`_reports`) |
-| **Admin UI** | Vanilla HTML / CSS / JS | `public/dashboard.html`, served at `/` by the Node.js server |
-| **Market Data** | Yahoo Finance (v8 chart) | Daily price and volume bars; availability varies |
-| **Macro / News** | Google News RSS & Yahoo Finance | Macro quotes and recent macro headlines |
-| **AI Intelligence** | Gemini / OpenAI / Groq | Trading observations and macro summaries with provider fallbacks |
-| **Email Delivery** | Resend REST API (HTTPS Port 443) | Mobile-responsive HTML market brief |
-| **Project Website** | GitHub Pages (`index.html`) | Static project overview; no backend connection required |
-
----
-
-## Setup Guide
-
-### 1. Clone and install
-
-```bash
-git clone https://github.com/SreeharshaMansani/stock-intelligence.git
-cd stock-intelligence
-npm install
-```
-
-### 2. Configure bootstrap environment variables
-
-Create a `.env` file in the project root:
-
-```env
-# MongoDB Connection (Required)
-MONGODB_URI=mongodb+srv://<user>:<password>@cluster0.mongodb.net/
-MONGODB_DATA_DB_NAME=stock_intelligence_data
-MONGODB_REPORTS_DB_NAME=stock_intelligence_reports
-
-# Server & Schedule
-PORT=3000
-CRON_SCHEDULE=0 7 * * 1-5
-TIMEZONE=Asia/Kolkata
-ADMIN_TOKEN=your-secret-admin-token
-
-# Email Dispatch
-RESEND_API_KEY=re_your_resend_api_key
-RESEND_FROM_EMAIL=Stock Intelligence Bot <reports@your-domain.example>
-REPORT_TO=you@example.com
-```
-
-Replace the example connection string, token, and sender with your configured values. Configure LLM settings separately in MongoDB as described below.
-
-The schedule above starts the local pipeline at 7:00 AM IST on weekdays. Set it explicitly: the current code and `.env.example` default to `30 1 * * 1-5`, which means 1:30 AM with `Asia/Kolkata`.
-
-### 3. Import your Excel watchlist
-
-Copy [templates/watchlist-template.xlsx](templates/watchlist-template.xlsx) to `data/watchlist.xlsx`, fill in the **Stocks** sheet, and save it. The template is blank so no sample stocks are accidentally imported. Then run:
-
-```bash
-# Validate and preview without connecting to MongoDB
-npm run seed -- --dry-run
-
-# Import data/watchlist.xlsx into stocks_config
-npm run seed
-
-# Or provide one or more local Excel files
-npm run seed -- "C:/watchlists/stocks.xlsx"
-npm run seed -- "C:/watchlists/list-one.xlsx" "C:/watchlists/list-two.xlsx"
-```
-
-Only `.xlsx` files are supported. The importer reads the first worksheet, with column names in row 1; header names are case-insensitive. Other worksheets are ignored.
-
-| Column | Value |
-|---|---|
-| `ticker` | Required. A ticker such as `TATASTEEL.NS`; trimmed and converted to uppercase. |
-| `active` | Required for every stock. `TRUE` / `FALSE`; also accepts `YES` / `NO` or `1` / `0`. |
-| `simple` | Optional company name; fallback for the full name displayed on report cards when the provider name is unavailable. |
-| `query` | Optional saved field for compatibility; not used by the trading report. |
-| `aliases` | Optional comma-separated saved aliases; not used by the trading report. |
-| `sector_summary` | Optional saved sector description; not used by the trading report. |
-
-Every run inserts new tickers and updates matching tickers. Set `active` to `FALSE` to deactivate a stock or `TRUE` to reactivate it. Stocks missing from Excel remain unchanged; no stocks are deleted. Changing a ticker creates a new stock, so deactivate the old ticker separately.
-
-If an optional column is omitted, existing values for that field are preserved. If the column is present but a cell is blank, that field is cleared. New stocks receive empty defaults for omitted optional fields. Use plain cell values rather than formulas.
-
-Invalid rows, unknown headers, empty workbooks, and duplicate tickers (including across files) stop the entire import before any database connection or write. The importer reports file/row errors and a count of inserted, updated, and unchanged stocks. Database failures during writing can leave earlier updates applied; fix the connection and rerun the import.
-
-**Only `stocks_config` is updated.** Exposure terms, `app_config`, and report archives are untouched. Local Excel files under `data/` are ignored by Git.
-
-### 4. Configure the report generator
-
-For an existing installation, keep your current configuration. For a new installation, use the admin dashboard's configuration panel or MongoDB to add `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` to `app_config` as `{ key, value }` documents. The base URL must support `/chat/completions` requests. Setting these only in `.env` does not configure the report generator. Email settings use MongoDB values with environment fallbacks.
-
-Optional fallback tiers use `LLM_FALLBACK_1_MODEL` / `LLM_FALLBACK_2_MODEL`, with corresponding `_API_KEY` and `_BASE_URL` settings. Missing fallback credentials and URLs inherit the primary values. Restart a long-running local scheduler after changing runtime configuration; each hosted child-process run loads it afresh.
-
-### 5. Run the Pipeline
-
-```bash
-# Run automated checks with mocked services; no real email or database writes
-npm test
-
-# Run now; calls data/LLM services and saves local + MongoDB archives, skips emails
-npm run dry-run
-
-# Run now (full run with email dispatch)
-npm run run-now
-
-# Test the complete pipeline, including a real email and a PASS/WARN/FAIL summary
-npm run test-email
-
-# Start the admin dashboard and HTTP trigger server
-npm run dashboard
-
-# Start the local cron scheduler (waits for the configured schedule)
-npm start
-```
-
-`npm run dashboard` does not start the local cron scheduler. Use external triggers for the hosted server or `npm start` for local scheduling. The GitHub Actions workflows currently support manual wake-and-trigger requests.
-
-`npm run test-email` tests the full live pipeline: load MongoDB configuration and active stocks, fetch market data/news, calculate metrics, generate a fresh LLM report, write local and MongoDB archives, and send a real email to the configured recipients with `[LOCAL TEST]` in the subject. It uses the same configuration as normal runs. No prior dry run or saved report is required.
-
-The command prints PASS, WARN (data-quality limitations), or FAIL. Missing macro market data, stock-processing errors/missing prices, LLM failures, archive failures, or email API failures produce a nonzero exit code. Warnings alone do not. Fatal initialization errors stop the run with a nonzero exit code. A successful email request means Resend accepted it; verify final delivery in your inbox. The test uses the existing quality checks, so it does not guarantee that every source field or generated statement is correct.
-
-The root `index.html` can be hosted on GitHub Pages without a build step. The admin dashboard and pipeline require a Node.js server and do not run on GitHub Pages.
-
-The admin page is `public/dashboard.html`, served at `http://localhost:3000/` by `npm run dashboard`. The root `index.html` is the public project overview, not the admin page. Your filled holdings file lives at `data/watchlist.xlsx`; the blank reusable workbook remains in `templates/`. Generated reports belong in `reports/` and are ignored by Git.
-
----
-
-## Trading Observations
-
-The Excel Stocks sheet represents existing holdings. Stock sections use only the latest trading session and the previous five sessions of price and volume data. The five-session change compares the latest price with the close five sessions earlier. Company news, fundamentals, exposure themes, and older history are excluded from the stock prompt. The macro section remains unchanged.
-
-| Observation | Meaning |
-|---|---|
-| **STRENGTHENING** | Both daily and five-session price changes are positive. |
-| **WEAKENING** | Both daily and five-session price changes are negative. |
-| **MIXED** | Price changes are flat or point in different directions. |
-| **UNAVAILABLE** | Price or either period's change is missing; available context is still shown. |
-
-Each card displays the full stock name beneath its ticker, using Yahoo’s long name first, then the Excel `simple` name, then the provider short name. If no name is available, the ticker remains visible. Each stock shows the session date, daily and five-session changes, session high/low, volume, and volume relative to the previous five sessions' average. In-progress volume is labelled partial. Price levels are the previous five sessions' observed high and low, not sell targets or guaranteed support/resistance. Missing observations remain unavailable rather than extending the window into older history. These observations do not measure personal profit or recommend how long to hold.
-
----
-
-## Disclaimer
-
-This bot is a personal market research assistant and data synthesis tool. It does not provide regulated financial advice.

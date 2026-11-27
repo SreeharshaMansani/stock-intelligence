@@ -3,10 +3,14 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 
 # ─── Secrets and Local Credentials (CRITICAL) ─────────────────
 .env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
 
 # ─── Database and Cache Files ─────────────────────────────────
 data/*.db
@@ -28,8 +32,21 @@ Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
-.agents/
+AGENTS.md
 scratch/
+.runtime/
 test.txt
 *.docx
 *.pdf
+
+# Local-only directories
+/.agents/
+/.runtime/
+/data/
+/public/
+/reports/
+/scratch/
+/teplate/
+/template/
+/templates/
+/tests/

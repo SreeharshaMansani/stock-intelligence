@@ -1,225 +1,181 @@
 'use strict';
-
 require('dotenv').config();
-const cron = require('node-cron');
-const fs = require('fs');
-const path = require('path');
+const { randomUUID } = require('node:crypto');
+const { loadActiveRecipient } = require('./src/watchlist');
+const { processStock, unavailableStock } = require('./src/stock');
+const { generateReport, prepareLLM } = require('./src/llm');
+const { assembleReport } = require('./src/evidenceReview');
+const { prepareStocks } = require('./src/reportInsights');
+const { generateReviewedReport, LLM_ATTEMPT_LIMIT } = require('./src/reviewLoop');
+const { deliverStoredReport } = require('./src/reportDelivery');
+const { createResendTransport } = require('./src/email');
+const { renderReportHtml } = require('./src/reportHtml');
+const { comparisonSnapshot, compareReports } = require('./src/reportChanges');
+const { loadDailyReport, loadPreviousReport, saveDailyDataToMongo, claimDelivery, updateDelivery } = require('./src/mongo');
+const { createMemoryStateStore, createMongoStateStore, stableHash } = require('./src/runtimeState');
+const { createRequestBudget, positiveInteger } = require('./src/requestBudget');
 
-const { buildStockUniverse } = require('./src/watchlist');
-const { fetchMacroMarkets, fetchMacroNews } = require('./src/macro');
-const { processStock } = require('./src/stock');
-const { buildReportPrompt, generateReport, renderHtml } = require('./src/llm');
-const { sendReport } = require('./src/email');
-const { saveDailyDataToMongo } = require('./src/mongo');
-const { loadConfig } = require('./src/config');
-const { closeClient } = require('./src/mongoClient');
+const STATE_TTL = 2 * 86400000;
+const RUN_WINDOW = 20 * 60000;
+const interval = (value, fallback) => value === '0' || value === 0 ? 0 : positiveInteger(value, fallback, 30000);
+const deferred = () => Object.assign(new Error('Run paused; resume on the next execution'), { code: 'RUN_DEFERRED' });
 
-function fmtDate(d = new Date()) {
-  return d.toLocaleDateString('en-IN', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-    timeZone: process.env.TIMEZONE || 'Asia/Kolkata',
-  });
-}
-
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-async function sendErrorEmail(error, phase) {
-  const isDryRun = process.argv.includes('--dry-run');
-  if (isDryRun) {
-    console.log(`  ⚠ Dry-run mode: Skipping failure email dispatch for error in phase [${phase}].`);
-    return;
+async function run(user, { dryRun = false, processCompany = processStock, callLLM = generateReport,
+  reviewLLM = callLLM, save = saveDailyDataToMongo, emailEnabled = false, sendEmail,
+  loadReport = loadDailyReport, loadPrevious = loadPreviousReport, claimEmail = claimDelivery, recordDelivery = updateDelivery, stateStore,
+  lookupRecipient = loadActiveRecipient, env = process.env, now = Date.now, reportDate, signal,
+  deadline = now() + RUN_WINDOW, testRunId = null } = {}) {
+  const { userId, companies } = user || {};
+  if (typeof userId !== 'string' || !userId || user.active !== true || !Array.isArray(companies) || !companies.length) {
+    throw Object.assign(new Error('An active user with a nonempty watchlist is required'), { code: 'WATCHLIST_UNAVAILABLE' });
   }
-
-  const reportDate = fmtDate();
-  const errorHtml = `<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"><title>Pipeline Failure</title></head>
-<body style="font-family:sans-serif;background:#0f172a;color:#f1f5f9;padding:20px;">
-  <div style="max-width:640px;margin:0 auto;background:#1e293b;padding:24px;border-radius:12px;border-top:6px solid #ef4444;">
-    <h1 style="color:#f87171;margin-top:0;">⚠️ Pipeline Execution Failure</h1>
-    <p style="color:#94a3b8;">${reportDate} · Phase: <strong>${phase}</strong></p>
-    <div style="background:#0f172a;padding:12px;border-radius:6px;font-family:monospace;color:#fca5a5;white-space:pre-wrap;">${error.message || error}</div>
-  </div>
-</body>
-</html>`;
-
+  const userKey = stableHash(userId);
+  const date = reportDate || new Date(now()).toLocaleDateString('en-CA', { timeZone: env.TIMEZONE || 'Asia/Kolkata' });
+  const reportId = stableHash({ userId, date, testRunId });
+  const shouldEmail = emailEnabled && !dryRun;
+  deadline = Math.min(deadline, now() + RUN_WINDOW);
+  const remaining = deadline - now();
+  if (signal?.aborted || remaining <= 0) throw deferred();
+  const timeout = AbortSignal.timeout(Math.max(1, Math.ceil(remaining)));
+  const runSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const checkDeadline = () => { if (runSignal.aborted || now() >= deadline) throw deferred(); };
+  const getSender = () => {
+    if (sendEmail === undefined) sendEmail = createResendTransport(env);
+    if (typeof sendEmail !== 'function') {
+      throw Object.assign(new Error('Email provider adapter is not configured'), { code: 'EMAIL_CONFIG_ERROR' });
+    }
+    return sendEmail;
+  };
+  let state, leaseHeld = false;
+  const owner = `${userKey}:${randomUUID()}`;
   try {
-    await sendReport(errorHtml, `${reportDate} [FAILURE ALERT]`);
-    console.log('  ✓ Failure alert email sent successfully');
-  } catch (emailErr) {
-    console.error('  ✗ Failed to send failure alert email:', emailErr.message);
-  }
-}
-
-async function run() {
-  const isTest = process.argv.includes('--test');
-  if (isTest && process.argv.includes('--dry-run')) {
-    throw new Error('The full pipeline test sends email. Run test-email without --dry-run.');
-  }
-  const testErrors = [];
-  const testWarnings = [];
-  let currentPhase = 'Initialization';
-  try {
-    console.log('\n' + '═'.repeat(60));
-    console.log(' Daily Stock Intelligence — ' + new Date().toISOString());
-    console.log('═'.repeat(60));
-
-    currentPhase = 'Loading Config';
-    console.log('\n[Phase 0] Loading runtime config…');
-    await loadConfig();
-
-    currentPhase = 'Building Stock Universe';
-    console.log('\n[Phase 1] Building stock universe…');
-    const stockUniverse = await buildStockUniverse();
-
-    currentPhase = 'Fetching Macro Context';
-    console.log('\n[Phase 2] Fetching macro context…');
-    const [macroMarketsResult, macroNewsResult] = await Promise.all([
-      fetchMacroMarkets(),
-      fetchMacroNews(),
-    ]);
-    const { macro_markets_text } = macroMarketsResult;
-    const { macro_news_text } = macroNewsResult;
-    console.log('  → macro_status:', macroMarketsResult.macro_status);
-    if (macroMarketsResult.macro_status !== 'ok') testErrors.push('Macro market data unavailable');
-    if (macro_news_text === 'MACRO NEWS: Unavailable.') testWarnings.push('Macro news unavailable');
-
-    currentPhase = 'Processing Stocks';
-    console.log('\n[Phase 3] Processing stock universe (Stage 1-4)…');
-    const processedStocks = [];
-
-    if (stockUniverse.length > 0) {
-      for (let i = 0; i < stockUniverse.length; i++) {
-        const stockConfig = stockUniverse[i];
-        const stockModel = await processStock(stockConfig);
-        processedStocks.push(stockModel);
-        if (stockModel.quality_gate.status === 'DEGRADED' || stockModel.price.current_price == null) {
-          testErrors.push(`${stockModel.stock}: stock processing failed or price unavailable`);
-        }
-        for (const warning of stockModel.quality_gate.warnings || []) {
-          testWarnings.push(`${stockModel.stock}: ${warning}`);
-        }
-
-        if (i < stockUniverse.length - 1) await sleep(1000);
-      }
+    // Keep the global lease so different users cannot overlap across local and scheduled processes.
+    state = stateStore || (dryRun ? createMemoryStateStore({ now }) : await createMongoStateStore({ now }));
+    leaseHeld = await state.claim('pipeline:lease', owner, 30 * 60000);
+    if (!leaseHeld) throw Object.assign(new Error('A pipeline run already owns the database lease'), { code: 'RUN_BUSY' });
+    const finish = async (stored, details = {}) => {
+      const delivery = shouldEmail ? await deliverStoredReport(stored, {
+        reportId, userId, lookupRecipient, claimEmail, recordDelivery, getSender,
+        checkDeadline,
+      }) : stored.delivery;
+      const skipped = delivery?.status === 'SKIPPED' ? 'INACTIVE_OR_EMPTY' : null;
+      return { stored: true, date, reportId, status: stored.report_status, llmCalls: stored.llm_calls,
+        reportHtml: stored.report_html, reportJson: stored.report_json, warnings: stored.validation.warnings, changes: stored.report_changes,
+        delivery, attempts: stored.review_history, apiAttempts: stored.api_attempts, ...(skipped ? { skipped } : {}), ...details };
+    };
+    if (!dryRun) {
+      const stored = await loadReport(reportId, userId);
+      if (stored) return await finish(stored, { reportResumed: true });
     }
 
-    currentPhase = 'Building LLM Prompt';
-    console.log('\n[Phase 4] Building LLM prompt with data-quality gates…');
-    const { prompt, _degraded } = buildReportPrompt({
-      stocks: processedStocks,
-      macroMarketsText: macro_markets_text,
-      macroNewsText: macro_news_text,
-      stocksConfig: stockUniverse,
+    checkDeadline();
+    if (shouldEmail) getSender();
+    const { models, quotaIdentity, quotaIdentities, generate, review, checkInput } = prepareLLM({
+      env, signal: runSignal, generate: callLLM, review: reviewLLM,
     });
-    console.log(`  → ${_degraded ? 'DEGRADED mode' : 'Normal mode'}, prompt length: ${prompt.length} chars`);
-
-    currentPhase = 'Generating LLM Report';
-    console.log('\n[Phase 5] Generating report via LLM…');
-    let reportText;
-    try {
-      reportText = await generateReport(prompt);
-      console.log(`  → Report generated (${reportText.length} chars)`);
-    } catch (err) {
-      console.error('  ✗ LLM failed:', err.message);
-      testErrors.push(`LLM generation: ${err.message}`);
-      reportText = `# Report Generation Failed\n\nLLM API error: ${err.message}\n\n${macro_markets_text}\n\n${macro_news_text}`;
-    }
-
-    currentPhase = 'Rendering HTML & Archiving';
-    const reportDate = fmtDate();
-    const html = renderHtml(reportText, reportDate, processedStocks);
-    const runDateStr = new Date().toISOString().split('T')[0];
-
-    let reportFilename = `report_${runDateStr}.html`;
-    try {
-      const reportsDir = path.resolve('./reports');
-      fs.mkdirSync(reportsDir, { recursive: true });
-
-      fs.writeFileSync(path.join(reportsDir, reportFilename), html, 'utf8');
-      fs.writeFileSync(path.join(reportsDir, `report_${runDateStr}.json`), JSON.stringify({
-        date: runDateStr,
-        tickers: stockUniverse.map(s => s.stock),
-        degraded: _degraded || false,
-        report: reportText,
-        stocks: processedStocks,
-      }, null, 2), 'utf8');
-      console.log(`  ✓ Saved local report snapshot to: ./reports/${reportFilename}`);
-    } catch (err) {
-      console.error('  ✗ Failed to save local report files:', err.message);
-      testErrors.push(`Local archive: ${err.message}`);
-    }
-
-    try {
-      const archiveResult = await saveDailyDataToMongo({
-        runDate: runDateStr,
-        stocks: processedStocks,
-        reportText,
-        macro: {
-          markets: macro_markets_text,
-          news: macro_news_text,
-        },
-        tickers: stockUniverse.map(s => s.stock),
-      });
-      if (!archiveResult.ok) testErrors.push(`MongoDB archive: ${archiveResult.error}`);
-    } catch (mongoErr) {
-      console.error('  ✗ Failed to save to MongoDB:', mongoErr.message);
-      testErrors.push(`MongoDB archive: ${mongoErr.message}`);
-    }
-
-    currentPhase = 'Sending Email Dispatch';
-    console.log('\n[Phase 6] Sending email…');
-    const isDryRun = process.argv.includes('--dry-run');
-    if (isDryRun) {
-      console.log(`  ⚠ Dry-run mode: Skipping email dispatch. View report at: ./reports/${reportFilename}`);
-    } else {
-      try {
-        await sendReport(html, isTest ? `${reportDate} [LOCAL TEST]` : reportDate);
-        console.log('  ✓ Email sent successfully');
-      } catch (err) {
-        console.error('  ✗ Email failed:', err.message);
-        testErrors.push(`Email dispatch: ${err.message}`);
+    const context = { userId, date, models, ...(testRunId ? { testRunId } : {}) };
+    let reportSubject = `${testRunId ? '[LOCAL TEST] ' : ''}Stock Intelligence — ${date}`;
+    const runKey = `run:v5:${stableHash({ companies, context })}`;
+    const dataLimit = positiveInteger(env.INDIAN_API_MAX_ATTEMPTS, 4 * companies.length + 2);
+    const dataInterval = interval(env.INDIAN_API_MIN_INTERVAL_MS, 1000);
+    const llmInterval = interval(env.LLM_MIN_INTERVAL_MS, 2000);
+    const dataBudget = createRequestBudget({ limit: dataLimit, minIntervalMs: dataInterval, deadline, signal: runSignal, now,
+      cooldown: { store: state, identity: { service: 'IndianAPI',
+        host: env.INDIAN_API_BASE_URL || 'https://stock.indianapi.in', credential: stableHash(env.INDIAN_API_KEY || '') } } });
+    // Both LLM stages are needed for approval, so defer the workflow if either backend is cooling down.
+    const llmBudget = createRequestBudget({ limit: LLM_ATTEMPT_LIMIT, minIntervalMs: llmInterval,
+      maxWaitMs: positiveInteger(env.LLM_MAX_WAIT_MS, 60000, 120000), deadline, signal: runSignal, now,
+      cooldown: { store: state, identity: { service: 'LLM', providers: quotaIdentity },
+        identities: Object.fromEntries(Object.entries(quotaIdentities).map(([role, provider]) => [role, { service: 'LLM', provider }])) } });
+    const previous = await state.get(runKey);
+    const resumed = ['DATA_COLLECTING', 'AI_PENDING'].includes(previous?.status) && Array.isArray(previous.stocks);
+    let stocks = resumed && previous.status === 'AI_PENDING' ? previous.stocks : null;
+    if (!stocks) {
+      const collected = resumed ? previous.stocks : [];
+      for (const company of companies.slice(collected.length)) {
+        checkDeadline();
+        try {
+          const stock = await processCompany({ ...company, peers: companies },
+            { budget: dataBudget, env, now: now(), signal: runSignal });
+          // A canceled collector may return partial/unavailable data; retry that company.
+          checkDeadline();
+          collected.push(stock);
+        } catch (error) {
+          if (error.code === 'STATE_UNAVAILABLE') throw error;
+          checkDeadline();
+          if (['RUN_DEFERRED', 'REQUEST_DEFERRED'].includes(error.code)) throw deferred();
+          collected.push(unavailableStock(company));
+        }
+        await state.set(runKey, { status: 'DATA_COLLECTING', stocks: collected, date }, STATE_TTL);
       }
+      stocks = prepareStocks(collected);
     }
-
-    console.log('\n' + '─'.repeat(60));
-    console.log(' Run complete at ' + new Date().toISOString());
-    console.log('─'.repeat(60) + '\n');
-    if (isTest) {
-      const status = testErrors.length ? 'FAIL' : testWarnings.length ? 'WARN' : 'PASS';
-      console.log(`[Pipeline Test] ${status}`);
-      for (const error of testErrors) console.error(`  FAIL: ${error}`);
-      for (const warning of testWarnings) console.warn(`  WARN: ${warning}`);
-      if (testErrors.length) process.exitCode = 1;
-      else console.log('  Pipeline steps completed; Resend accepted the email request. Check your inbox for delivery.');
+    checkDeadline();
+    if (!stocks.some(stock => Number.isFinite(stock.trading?.price) || stock.financials?.facts?.length ||
+      stock.company_news?.length || stock.upcoming_events?.length)) {
+      const retryAt = dataBudget.retryAt;
+      await state.set(runKey, { status: 'DATA_PENDING', date, reason: 'NO_VERIFIED_EVIDENCE', retryAt }, STATE_TTL);
+      throw Object.assign(new Error('Market data pending; no verified evidence is available for an AI explanation'),
+        { code: 'DATA_PENDING', retryAt, apiAttempts: { indianApi: dataBudget.used, llm: 0 } });
     }
-  } catch (fatalError) {
-    if (isTest) console.error('[Pipeline Test] FAIL');
-    console.error(`\n[FATAL EXCEPTION] Pipeline failed during phase: [${currentPhase}]`);
-    console.error(fatalError);
-    await sendErrorEmail(fatalError, currentPhase);
-    throw fatalError;
+    await state.set(runKey, { status: 'AI_PENDING', stocks, date }, STATE_TTL);
+    let analysis;
+    try {
+      analysis = await generateReviewedReport(stocks, {
+        generate, review, checkInput, store: state, budget: llmBudget, context, now, trackReviewerHandoffs: !dryRun,
+      });
+    } catch (error) {
+      await state.set(runKey, { status: 'AI_PENDING',
+        stocks, date, analysisId: error.analysisId, reason: error.reason || error.code,
+        retryAt: error.retryAt || null }, STATE_TTL);
+      error.apiAttempts = { indianApi: dataBudget.used, llm: llmBudget.used };
+      throw error;
+    }
+    const { analysisId, reportJson, reviews, attempts } = analysis;
+    const partial = analysis.status === 'PARTIAL';
+    if (partial) reportSubject = `[PARTIAL] ${reportSubject}`;
+    const snapshot = comparisonSnapshot(stocks);
+    const previousReport = await Promise.resolve().then(() => loadPrevious(userId, date)).catch(() => undefined);
+    const changes = previousReport === undefined
+      ? ['Previous report comparison is temporarily unavailable.'] : compareReports(snapshot, previousReport);
+    const report = assembleReport(stocks, reviews, changes);
+    const warnings = reviews.filter(review => review.status !== 'VALIDATED')
+      .map(review => `${review.company_id}: ${review.status}`);
+    for (const stock of stocks) {
+      for (const warning of stock.quality_gate?.warnings || []) warnings.push(`${stock.stock}: ${warning}`);
+    }
+    const reportHtml = renderReportHtml(stocks, reviews, date, changes);
+    const apiAttempts = { indianApi: dataBudget.used, llm: llmBudget.used };
+    if (dryRun) {
+      return { stored: false, date, status: analysis.status, llmCalls: analysis.calls, warnings, reportJson, reportHtml, attempts, apiAttempts, changes,
+        analysisCached: analysis.cached, evidenceResumed: resumed, delivery: { status: 'DRY_RUN' } };
+    }
+    const stored = await save({ reportId, userId, analysisId, runDate: date, reportText: report, reportHtml, reportSubject, reviews,
+      reportJson, reviewHistory: attempts, llmCalls: analysis.calls, status: analysis.status, apiAttempts,
+      delivery: { status: shouldEmail ? 'PENDING' : 'DISABLED' },
+      validation: { status: partial ? 'PARTIAL' : warnings.length ? 'WARN' : 'PASS',
+        completed: true, reviewerApproved: !partial, warnings },
+      tickers: companies.map(company => company.stock), comparisonSnapshot: snapshot, changes });
+    if (!stored.ok) throw Object.assign(new Error('MongoDB report write failed; email was not attempted'), { code: 'REPORT_STORAGE_FAILED' });
+    const result = await finish(stored.report, { analysisCached: analysis.cached, evidenceResumed: resumed });
+    console.log(`${analysis.status} report stored for ${date}; LLM attempts: ${llmBudget.used}, IndianAPI attempts: ${dataBudget.used}.`);
+    return result;
   } finally {
-    await closeClient();
+    if (leaseHeld) await state.release('pipeline:lease', owner);
   }
 }
-
-// Entry — run now or via cron
-if (process.argv.includes('--now') || process.argv.includes('--dry-run')) {
-  run().catch(err => {
-    console.error('Fatal error:', err);
-    process.exit(1);
+module.exports = { run };
+if (require.main === module) {
+  require('./src/cli').main(process.argv.slice(2)).catch(error => {
+    if (error.code === 'AI_PENDING') {
+      const details = [error.role === 'review' ? 'reviewer' : 'writer', error.reason];
+      if (Number.isInteger(error.status)) details.push(`HTTP ${error.status}`);
+      if (error.retryAt) details.push(`retry after ${new Date(error.retryAt).toISOString()}`);
+      const next = process.argv[2] === '--dry-run' ? 'A new dry run starts over.' : 'Rerun to resume saved review state.';
+      console.error(`Report run failed: AI work paused (${details.join(', ')}). ${next}`);
+    } else {
+      console.error(`Report run failed: ${error.message}`);
+    }
+    process.exitCode = 1;
   });
-} else {
-  const schedule = process.env.CRON_SCHEDULE || '30 1 * * 1-5'; // Mon–Fri 7:00 AM IST
-  const timezone = process.env.TIMEZONE || 'Asia/Kolkata';
-
-  console.log(`Stock Intelligence scheduler starting…`);
-  console.log(`  Schedule : ${schedule}`);
-  console.log(`  Timezone : ${timezone}`);
-  console.log(`  Run now  : node index.js --now`);
-
-  cron.schedule(schedule, () => {
-    run().catch(err => console.error('Run error:', err));
-  }, { timezone });
 }
