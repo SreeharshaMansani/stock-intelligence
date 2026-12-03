@@ -15,6 +15,7 @@ const ASSETS = {
 };
 const ERROR_STATUS = {
   INVALID_EMAIL: 400, INVALID_BODY: 400, INVALID_ACTION: 400, INVALID_TICKER: 400, INVALID_COMPANY_NAME: 400,
+  TICKER_NOT_VERIFIED: 422, TICKER_VERIFICATION_UNAVAILABLE: 503,
   INVALID_CODE: 400, CODE_RATE_LIMIT: 429, CODE_UNAVAILABLE: 503, BODY_TOO_LARGE: 413,
   WATCHLIST_FULL: 409, EDIT_CONFLICT: 409, UNSUPPORTED_MEDIA_TYPE: 415,
 };
@@ -111,7 +112,7 @@ function createWatchlistHandler({ env = process.env } = {}) {
       const userId = await auth.sessionUser(token);
       if (!userId) return send(401, { error: 'SIGN_IN_REQUIRED', message: 'Sign in to manage your watchlist.' });
       const user = action === '/edit'
-        ? await editWatchlist(userId, body.action, body.ticker, body.companyName)
+        ? await editWatchlist(userId, body.action, body.ticker, body.companyName, { env })
         : await loadUserWatchlist(userId);
       if (!user) return send(401, { error: 'SIGN_IN_REQUIRED', message: 'Sign in again to manage your watchlist.' });
       return send(200, { email: user.email, active: user.active, stocks: user.companies.map(company => company.stock) });

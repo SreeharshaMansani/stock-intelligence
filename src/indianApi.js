@@ -15,14 +15,43 @@ function isCalendarDate(value) {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 const METRICS = { INC: ['TotalRevenue', 'NetIncome', 'OperatingIncome'], BAL: ['TotalDebt', 'TotalEquity', 'TotalAssets'], CAS: ['CashfromOperatingActivities', 'CapitalExpenditures'] };
+const stockSymbol = ticker => ticker.replace(/\.(NS|BO)$/i, '');
+const exchangeCode = (data, ticker) => /\.BO$/i.test(ticker)
+  ? data.companyProfile?.exchangeCodeBse : data.companyProfile?.exchangeCodeNse;
+
 function identityMatches(data, config) {
-  const symbol = config.stock.replace(/\.(NS|BO)$/i, '').toUpperCase();
-  const profile = data.companyProfile || {};
-  const code = /\.BO$/i.test(config.stock) ? profile.exchangeCodeBse : profile.exchangeCodeNse;
+  const symbol = stockSymbol(config.stock).toUpperCase();
+  const code = exchangeCode(data, config.stock);
   if (code && String(code).toUpperCase() === symbol) return true;
   if (code) return false;
   const name = nameKey(data.companyName);
   return Boolean(name) && [config.simple, ...(config.aliases || [])].some(alias => nameKey(alias) === name);
+}
+
+async function getIndianData(http, base, route, params, apiKey, { signal, timeout = 20000 } = {}) {
+  const response = await http.get(base + route, { params, headers: { 'X-Api-Key': apiKey },
+    signal, maxRedirects: 0, timeout, maxContentLength: 3000000 });
+  return response.data;
+}
+
+async function verifyIndianTicker(ticker, { http = axios, env = process.env } = {}) {
+  const unavailable = () => Object.assign(new Error('Stock verification is temporarily unavailable. Try again shortly.'),
+    { code: 'TICKER_VERIFICATION_UNAVAILABLE' });
+  const base = indianApiBaseUrl(env.INDIAN_API_BASE_URL);
+  if (!base || !env.INDIAN_API_KEY) throw unavailable();
+
+  const symbol = stockSymbol(ticker).toUpperCase();
+  let data;
+  try {
+    data = await getIndianData(http, base, '/stock', { symbol }, env.INDIAN_API_KEY, { timeout: 10000 });
+  } catch (error) {
+    if (error.response?.data?.error === 'Stock not found' && error.response.status === 404) return false;
+    throw unavailable();
+  }
+  if (data?.error === 'Stock not found') return false;
+  if (data?.error || typeof data?.companyName !== 'string' || !data.companyName.trim()) throw unavailable();
+  const code = exchangeCode(data, ticker);
+  return (typeof code === 'string' || typeof code === 'number') && String(code).trim().toUpperCase() === symbol;
 }
 function financialEvidence(data, config, ratios = {}, now = Date.now()) {
   const facts = [], warnings = [];
@@ -125,12 +154,11 @@ async function fetchIndianCompany(config, { http = axios, env = process.env, sel
   const base = indianApiBaseUrl(env.INDIAN_API_BASE_URL);
   if (!base) return unavailable('IndianAPI host is not an approved provider host');
   const get = (route, params) => {
-    const request = async () => (await http.get(base + route, { params,
-      headers: { 'X-Api-Key': env.INDIAN_API_KEY }, signal, maxRedirects: 0, timeout: 20000, maxContentLength: 3000000 })).data;
+    const request = () => getIndianData(http, base, route, params, env.INDIAN_API_KEY, { signal });
     return budget ? budget.run(request) : request();
   };
   try {
-    const ticker = config.stock.replace(/\.(NS|BO)$/i, '');
+    const ticker = stockSymbol(config.stock);
     let data = await get('/stock', { name: ticker });
     // Retry a name only on an explicit lookup miss, never on auth errors or a mismatched company.
     if (data?.error === 'Stock not found' && config.simple && config.simple !== ticker) {
@@ -187,4 +215,4 @@ async function fetchIndianCompany(config, { http = axios, env = process.env, sel
       ['PROVIDER_AUTH_ERROR', 'PROVIDER_RATE_LIMIT', 'REQUEST_BUDGET_EXHAUSTED'].includes(error.code) ? error.code : 'PROVIDER_ERROR');
   }
 }
-module.exports = { fetchIndianCompany, priceEvidence, indianApiBaseUrl };
+module.exports = { fetchIndianCompany, priceEvidence, indianApiBaseUrl, verifyIndianTicker };

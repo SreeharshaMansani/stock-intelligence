@@ -129,8 +129,15 @@ codeForm.addEventListener('submit', event => {
 });
 get('ticker-form').addEventListener('submit', event => {
   event.preventDefault();
+  if (working) return;
+  const ticker = tickerField.value.trim();
+  if (!/\.(NS|NSE|BO|BSE)$/i.test(ticker)) {
+    announce('Enter an NSE ticker like RELIANCE.NS or a BSE scrip code like 500325.BO.', true);
+    tickerField.focus();
+    return;
+  }
   perform(event.submitter, async () => {
-    render(await api('/edit', { action: 'add', ticker: tickerField.value, companyName: get('company-name').value }));
+    render(await api('/edit', { action: 'add', ticker, companyName: get('company-name').value }));
     event.target.reset();
     announce('Watchlist saved.');
     tickerField.focus();

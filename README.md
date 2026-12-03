@@ -16,6 +16,8 @@ For a legacy **string** `_id` containing exactly 24 hexadecimal characters, pref
 
 Users open `/watchlist`, request a six-digit email code, and sign in to manage their own stocks and pause or resume reports. Codes expire after 10 minutes and allow five attempts each. Requests are limited to one per address per minute and 30 per service per clock hour. A verified session lasts 24 hours. Use HTTPS in deployment. The page and API are served from the same origin.
 
+New watchlist entries require an NSE symbol such as `INFY.NS` or a BSE scrip code such as `500325.BO`. The aliases `.NSE` and `.BSE` are saved as `.NS` and `.BO`. Before saving, the server queries IndianAPI and checks that its exchange code matches. If verification is unavailable, the addition can be retried later.
+
 ## Evidence and review
 
 Lookup uses the ticker first. An explicit stock-not-found response permits one name fallback; every successful response must pass identity checks. `/stock` supplies company data, financials, corporate actions and news; `/historical_data` supplies daily closes; `/historical_stats` supplies ratios. No separate news request is made.

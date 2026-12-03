@@ -1,6 +1,7 @@
 'use strict';
 const { ObjectId } = require('mongodb');
 const { getConfigDb } = require('./mongoClient');
+const { verifyIndianTicker } = require('./indianApi');
 const OWNER_ID = 'owner';
 const MAX_STOCKS = 50;
 const text = value => typeof value === 'string' ? value.trim() : '';
@@ -93,22 +94,27 @@ async function loadActiveRecipient(userId) {
   return email;
 }
 
-async function editWatchlist(userId, action, value, companyName) {
-  const collection = (await getConfigDb()).collection('user_watchlists');
+async function editWatchlist(userId, action, value, companyName, { env = process.env, verifyTicker = verifyIndianTicker } = {}) {
   const _id = accountId(userId);
   if (action === 'pause' || action === 'resume') {
+    const collection = (await getConfigDb()).collection('user_watchlists');
     const row = await collection.findOneAndUpdate({ _id }, { $set: { active: action === 'resume' } },
       { returnDocument: 'after' });
     return userFromRow(row);
   }
   if (action !== 'add' && action !== 'remove') throw watchlistError('INVALID_ACTION', 'Invalid watchlist action.');
-  const ticker = normalizeTicker(value);
-  if (!ticker) throw watchlistError('INVALID_TICKER', 'Enter a valid ticker, such as RELIANCE.NS.');
+  const normalized = normalizeTicker(value);
+  const ticker = action === 'add' ? normalized?.replace(/\.BSE$/, '.BO') : normalized;
+  if (!ticker || (action === 'add' && !/\.(NS|BO)$/.test(ticker))) {
+    throw watchlistError('INVALID_TICKER', 'Enter an NSE ticker like RELIANCE.NS or a BSE scrip code like 500325.BO.');
+  }
   const simple = action === 'add' ? text(companyName) : '';
   if (simple.length > 120 || /[\u0000-\u001f\u007f]/.test(simple)) {
     throw watchlistError('INVALID_COMPANY_NAME', 'Enter a company or fund name of up to 120 characters.');
   }
 
+  const collection = (await getConfigDb()).collection('user_watchlists');
+  let verified = false;
   // Compare the previously read stock array so simultaneous edits cannot lose a change.
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = await collection.findOne({ _id });
@@ -119,6 +125,13 @@ async function editWatchlist(userId, action, value, companyName) {
     if (action === 'add' && index >= 0 && (!simple || simple === user.companies[index].simple)) return user;
     if (action === 'add' && index < 0 && row.stocks.length >= MAX_STOCKS) {
       throw watchlistError('WATCHLIST_FULL', `A watchlist can contain up to ${MAX_STOCKS} stocks.`);
+    }
+    if (action === 'add' && index < 0 && !verified) {
+      if (!await verifyTicker(ticker, { env })) {
+        const exchange = ticker.endsWith('.BO') ? 'BSE' : 'NSE';
+        throw watchlistError('TICKER_NOT_VERIFIED', `IndianAPI could not verify ${ticker} on ${exchange}. Check the ticker and exchange.`);
+      }
+      verified = true;
     }
     let stocks;
     if (action === 'remove') stocks = row.stocks.filter((_, i) => i !== index);
