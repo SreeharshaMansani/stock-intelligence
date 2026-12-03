@@ -81,7 +81,7 @@ function createWatchlistHandler({ env = process.env } = {}) {
           return send(405, { error: 'METHOD_NOT_ALLOWED' });
         }
         const [file, type] = asset;
-        const bytes = await readFile(join(__dirname, '../public/watchlist', file));
+        const bytes = await readFile(join(__dirname, 'watchlist-ui', file));
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': bytes.length });
         res.end(req.method === 'HEAD' ? undefined : bytes);
         return true;

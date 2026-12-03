@@ -25,8 +25,7 @@ function changeHtml(value, label) {
   const color = value > 0 ? '#047857' : value < 0 ? '#be123c' : '#64748b';
   return `<span style="display:inline-block;margin-right:12px;"><span style="color:#64748b;">${label}</span> <span style="font-weight:700;color:${color};">${rendered}</span></span>`;
 }
-function renderReportHtml(stocks, reviews, reportDate, changes = []) {
-  const partial = reviews.some(review => review.accepted === false);
+function renderReportHtml(stocks, reviews, reportDate) {
   const humanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(reportDate))
     ? new Date(`${reportDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
     : String(reportDate);
@@ -48,6 +47,13 @@ function renderReportHtml(stocks, reviews, reportDate, changes = []) {
     const direction = describeTrading(trading);
     const st = colors[direction] || colors.UNAVAILABLE;
     const price = typeof trading.price === 'number' ? `₹${trading.price.toLocaleString('en-IN')}` : 'N/A';
+    const analysis = review.accepted === false && !review.finalCorrection
+      ? '<p style="color:#92400e;font-weight:700;">Analysis unavailable for this report.</p>'
+      : `${review.finalCorrection ? '<p style="color:#92400e;font-weight:700;">Preliminary analysis.</p>' : ''}
+        <p style="margin:10px 0 0;font:400 15px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Review:</strong> ${esc(review.review || 'Insufficient verified information.')}</p>
+        <p style="margin:13px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Company news:</strong> ${esc(review.news || 'Insufficient verified information.')}</p>
+        <p style="margin:10px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Catalysts:</strong> ${esc(review.catalysts || 'None verified.')}</p>
+        <p style="margin:10px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Watch out for:</strong> ${esc(review.watch_out_for || 'None verified.')}</p>`;
     return `<tr><td class="content-pad" style="padding:6px 16px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid ${st.bar};border-radius:14px;"><tr><td style="padding:16px 14px;${WRAP}">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;"><tr>
@@ -56,12 +62,7 @@ function renderReportHtml(stocks, reviews, reportDate, changes = []) {
         </tr></table>
         <div style="margin-top:6px;font:400 14px/1.5 ${FONT};color:#526176;${WRAP}">${esc(stock.full_name || stock.stock)}</div>
         <div style="margin-top:4px;font:400 12px/1.5 ${FONT};color:#64748b;${WRAP}">${esc(describePriceDate(trading))}</div>
-        ${review.finalCorrection ? '<p style="color:#92400e;font-weight:700;">Final writer correction (passed evidence checks, no second review).</p>'
-          : review.accepted === false ? '<p style="color:#92400e;font-weight:700;">AI review: NOT ACCEPTED — analysis omitted.</p>' : ''}
-        <p style="margin:10px 0 0;font:400 15px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Review:</strong> ${esc(review.review || 'Insufficient verified information.')}</p>
-        <p style="margin:13px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Company news:</strong> ${esc(review.news || 'Insufficient verified information.')}</p>
-        <p style="margin:10px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Catalysts:</strong> ${esc(review.catalysts || 'None verified.')}</p>
-        <p style="margin:10px 0 0;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}"><strong>Watch out for:</strong> ${esc(review.watch_out_for || 'None verified.')}</p>
+        ${analysis}
       </td></tr></table>
     </td></tr>`;
   }).join('');
@@ -82,7 +83,6 @@ function renderReportHtml(stocks, reviews, reportDate, changes = []) {
     <tr><td class="header-pad" align="center" style="padding:26px 20px 15px;background-color:#f8fafc;background-image:linear-gradient(#f1f5f9,#ffffff);border-radius:21px 21px 0 0;border-bottom:1px solid #f1f5f9;${WRAP}">
       <div style="font:700 11px/1.5 ${FONT};letter-spacing:1.8px;color:#2563eb;margin-bottom:8px;">DAILY MARKET BRIEF</div>
       <h1 style="margin:0;font:700 26px/1.25 ${FONT};color:#0f172a;letter-spacing:-0.8px;">Stock Intelligence</h1>
-      ${partial ? '<p style="color:#92400e;font-weight:700;">PARTIAL REPORT — some company analyses lack reviewer approval.</p>' : ''}
       <div style="margin-top:8px;font:400 13px/1.5 ${FONT};color:#64748b;">${esc(humanDate)}</div>
       <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:14px auto 4px;"><tr><td align="center" bgcolor="#047857" style="background:#047857;border-radius:9px;"><a href="https://groww.in/stocks/" target="_blank" style="display:inline-block;padding:12px 20px;border:1px solid #047857;border-radius:9px;font:700 14px/1.5 ${FONT};color:#ffffff;text-decoration:none;">Open Groww App &#8599;</a></td></tr></table>
     </td></tr>
@@ -90,10 +90,6 @@ function renderReportHtml(stocks, reviews, reportDate, changes = []) {
     <tr><td class="content-pad" style="padding:9px 16px 10px;"><h2 style="margin:0 0 9px;${LABEL}color:#526176;">HOLDINGS AT A GLANCE</h2><table width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;border:1px solid #dbe5f0;border-radius:14px;overflow:hidden;"><thead><tr style="background:#eff6ff;"><th width="44%" align="left" style="padding:10px 9px;${LABEL}color:#1d4ed8;">TICKER</th><th width="30%" align="left" style="padding:10px 3px;${LABEL}color:#1d4ed8;">1D CHANGE</th><th width="26%" align="right" style="padding:10px 8px 10px 1px;${LABEL}color:#1d4ed8;">PRICE DIRECTION</th></tr></thead><tbody>${summaryRows}</tbody></table></td></tr>
     <tr><td class="content-pad" style="padding:10px 16px 4px;"><h2 style="margin:0;${LABEL}color:#526176;">DETAILED STOCK ANALYSIS</h2></td></tr>
     ${cards}
-    ${changes.length ? `<tr><td class="content-pad" style="padding:12px 16px;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}">
-      <h2 style="margin:0 0 8px;${LABEL}color:#526176;">What changed since the last report</h2>
-      <ul style="margin:0;padding-left:20px;">${changes.map(change => `<li>${esc(change)}</li>`).join('')}</ul>
-    </td></tr>` : ''}
     <tr><td class="content-pad" style="padding:12px 16px;font:400 14px/1.6 ${FONT};color:#334155;${WRAP}">
       <h2 style="margin:0 0 8px;${LABEL}color:#526176;">Upcoming Events</h2>${upcoming}
     </td></tr>

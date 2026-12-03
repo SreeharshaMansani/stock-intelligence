@@ -14,12 +14,6 @@ async function loadDailyReport(reportId, userId, { db } = {}) {
   }
 }
 
-async function loadPreviousReport(userId, date, { db } = {}) {
-  return (await reports(db)).findOne({
-    user_id: userId, run_date: { $lt: date }, report_subject: { $not: /\[LOCAL TEST\]/ },
-  }, { sort: { run_date: -1, _id: -1 }, projection: { tickers: 1, comparison_snapshot: 1 } });
-}
-
 async function saveDailyDataToMongo(data, { db } = {}) {
   try {
     const completedPartial = data.validation?.completed === true && data.validation.status === 'PARTIAL' &&
@@ -36,8 +30,6 @@ async function saveDailyDataToMongo(data, { db } = {}) {
       report_json: data.reportJson, review_history: data.reviewHistory, llm_calls: data.llmCalls,
       delivery: data.delivery, evidence_version: 4, validation: data.validation, tickers: data.tickers,
       report_status: data.status, api_attempts: data.apiAttempts,
-      ...(data.comparisonSnapshot ? { comparison_snapshot: data.comparisonSnapshot } : {}),
-      ...(data.changes ? { report_changes: data.changes } : {}),
     };
     // Replaying a completed analysis never overwrites its original report or delivery outcome.
     const key = { _id: data.reportId, user_id: data.userId };
@@ -69,4 +61,4 @@ async function updateDelivery(reportId, delivery, { userId, db } = {}) {
   if (result.matchedCount !== 1) throw new Error('Delivery outcome could not be recorded; reconcile before resending');
 }
 
-module.exports = { loadDailyReport, loadPreviousReport, saveDailyDataToMongo, claimDelivery, updateDelivery };
+module.exports = { loadDailyReport, saveDailyDataToMongo, claimDelivery, updateDelivery };

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Your watchlist · Stock Intelligence</title>
+  <link rel="stylesheet" href="/watchlist/style.css">
+  <script src="/watchlist/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame brand"><span class="brand-mark" aria-hidden="true"></span> Stock Intelligence</div>
+  </header>
+  <main class="frame">
+    <h1>Your watchlist</h1>
+    <p class="intro">Choose the stocks you want covered in your email reports.</p>
+    <p id="message" class="message" role="status" aria-live="polite">Checking your session…</p>
+
+    <section id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
+      <h2 id="sign-in-title">Sign in by email</h2>
+      <p>We’ll send a six-digit code to the address where you want to receive reports.</p>
+      <form id="email-form">
+        <label for="email">Email address</label>
+        <div class="field-action">
+          <input id="email" name="email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
+          <button type="submit">Send code</button>
+        </div>
+      </form>
+      <form id="code-form" hidden>
+        <label for="code">Six-digit code</label>
+        <p id="code-help" class="hint"></p>
+        <div class="field-action">
+          <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+            autocomplete="one-time-code" aria-describedby="code-help" required>
+          <button type="submit">Verify email</button>
+        </div>
+        <div class="form-links">
+          <button class="text-button" id="resend" type="button">Send a new code</button>
+          <button class="text-button" id="change-email" type="button">Use a different email</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="watchlist" aria-labelledby="list-title" hidden>
+      <div class="account panel">
+        <div>
+          <h2>Report emails <span id="report-state" class="badge"></span></h2>
+          <p id="account-email"></p>
+        </div>
+        <div class="account-actions">
+          <button class="secondary" id="toggle-reports" type="button"></button>
+          <button class="text-button" id="sign-out" type="button">Sign out</button>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="list-heading"><h2 id="list-title">Tracked stocks</h2><span id="count" class="count"></span></div>
+        <form id="ticker-form">
+          <label for="ticker">Stock ticker</label>
+          <input id="ticker" name="ticker" type="text" maxlength="40" autocapitalize="characters" spellcheck="false"
+            aria-describedby="ticker-hint" placeholder="RELIANCE.NS" required>
+          <p id="ticker-hint" class="hint">Include the exchange suffix when available, such as .NS or .BO.</p>
+          <label for="company-name" class="company-label">Company or fund name <span class="hint">(optional)</span></label>
+          <div class="field-action">
+            <input id="company-name" name="companyName" type="text" maxlength="120" aria-describedby="company-hint">
+            <button type="submit">Add stock</button>
+          </div>
+          <p id="company-hint" class="hint">Use the full name if the data provider needs it to identify the stock or ETF.</p>
+        </form>
+        <p id="empty" class="empty" hidden>Your watchlist is empty.</p>
+        <ul id="stocks" class="stocks" aria-label="Tracked stock list"></ul>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

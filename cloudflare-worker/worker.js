@@ -6,27 +6,37 @@ export async function runScheduled(env, { fetchImpl = fetch, now = Date.now,
       trigger.pathname !== '/api/cron-trigger') throw new Error('TRIGGER_URL must be the HTTPS /api/cron-trigger endpoint');
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.CRON_SECRET || '')) throw new Error('CRON_SECRET is missing or invalid');
   const deadline = now() + maxDurationMs;
-  const request = async (url, method) => {
-    for (let attempt = 0; attempt < 8 && now() < deadline; attempt++) {
+  const request = async (url, method, { wake = false } = {}) => {
+    const requestDeadline = wake ? Math.min(deadline, now() + 180000) : deadline;
+    const timeoutMs = wake ? 45000 : 15000;
+    let lastFailure = 'retry deadline reached before a request could complete';
+    for (let attempt = 0; attempt < 8 && now() < requestDeadline; attempt++) {
       let delay = 20000;
       try {
-        const response = await fetchImpl(url, { method, redirect: 'error',
-          headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
-          signal: AbortSignal.timeout(Math.max(1, Math.min(15000, deadline - now()))) });
+        const response = await fetchImpl(url, { method, redirect: 'manual',
+          headers: wake ? { Accept: 'application/json' } : { Authorization: `Bearer ${env.CRON_SECRET}` },
+          signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, requestDeadline - now()))) });
         if ([400, 401, 403, 404].includes(response.status)) throw Object.assign(new Error(`Trigger configuration rejected (HTTP ${response.status})`), { terminal: true });
+        lastFailure = `HTTP ${response.status}`;
         if (response.ok || response.status === 503) {
           const body = await response.json().catch(() => null);
-          if ((response.ok || body?.status === 'BUSY') && typeof body?.status === 'string' &&
+          if (wake && response.ok && body?.status === 'OK' && body.service === 'stock-intelligence') return;
+          if (!wake && (response.ok || body?.status === 'BUSY') && typeof body?.status === 'string' &&
               /^\d{4}-\d{2}-\d{2}$/.test(body.date || '')) return body;
+          lastFailure += ' with an invalid scheduler response';
         }
         const seconds = Number(response.headers.get('retry-after'));
         if (seconds > 0) delay = Math.max(delay, seconds * 1000);
-      } catch (error) { if (error.terminal) throw error; }
-      if (attempt === 7 || delay > 60000 || now() + delay >= deadline) break;
+      } catch (error) {
+        if (error.terminal) throw error;
+        lastFailure = error.name === 'TimeoutError' ? 'request timed out' : 'fetch failed';
+      }
+      if (attempt === 7 || delay > 60000 || now() + delay >= requestDeadline) break;
       await sleep(delay);
     }
-    throw new Error('Trigger service did not confirm a valid response; a later cron may retry');
+    throw new Error(`${method} ${url.pathname} failed: ${lastFailure}; a later cron may retry`);
   };
+  await request(new URL('/healthz', trigger.origin), 'GET', { wake: true });
   let state = await request(trigger.href, 'POST');
   const statusUrl = new URL('/api/cron-status', trigger.origin);
   statusUrl.searchParams.set('date', state.date);

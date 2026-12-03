@@ -10,8 +10,7 @@ const { generateReviewedReport, LLM_ATTEMPT_LIMIT } = require('./src/reviewLoop'
 const { deliverStoredReport } = require('./src/reportDelivery');
 const { createResendTransport } = require('./src/email');
 const { renderReportHtml } = require('./src/reportHtml');
-const { comparisonSnapshot, compareReports } = require('./src/reportChanges');
-const { loadDailyReport, loadPreviousReport, saveDailyDataToMongo, claimDelivery, updateDelivery } = require('./src/mongo');
+const { loadDailyReport, saveDailyDataToMongo, claimDelivery, updateDelivery } = require('./src/mongo');
 const { createMemoryStateStore, createMongoStateStore, stableHash } = require('./src/runtimeState');
 const { createRequestBudget, positiveInteger } = require('./src/requestBudget');
 
@@ -22,7 +21,7 @@ const deferred = () => Object.assign(new Error('Run paused; resume on the next e
 
 async function run(user, { dryRun = false, processCompany = processStock, callLLM = generateReport,
   reviewLLM = callLLM, save = saveDailyDataToMongo, emailEnabled = false, sendEmail,
-  loadReport = loadDailyReport, loadPrevious = loadPreviousReport, claimEmail = claimDelivery, recordDelivery = updateDelivery, stateStore,
+  loadReport = loadDailyReport, claimEmail = claimDelivery, recordDelivery = updateDelivery, stateStore,
   lookupRecipient = loadActiveRecipient, env = process.env, now = Date.now, reportDate, signal,
   deadline = now() + RUN_WINDOW, testRunId = null } = {}) {
   const { userId, companies } = user || {};
@@ -60,7 +59,7 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
       }) : stored.delivery;
       const skipped = delivery?.status === 'SKIPPED' ? 'INACTIVE_OR_EMPTY' : null;
       return { stored: true, date, reportId, status: stored.report_status, llmCalls: stored.llm_calls,
-        reportHtml: stored.report_html, reportJson: stored.report_json, warnings: stored.validation.warnings, changes: stored.report_changes,
+        reportHtml: stored.report_html, reportJson: stored.report_json, warnings: stored.validation.warnings,
         delivery, attempts: stored.review_history, apiAttempts: stored.api_attempts, ...(skipped ? { skipped } : {}), ...details };
     };
     if (!dryRun) {
@@ -134,20 +133,16 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
     const { analysisId, reportJson, reviews, attempts } = analysis;
     const partial = analysis.status === 'PARTIAL';
     if (partial) reportSubject = `[PARTIAL] ${reportSubject}`;
-    const snapshot = comparisonSnapshot(stocks);
-    const previousReport = await Promise.resolve().then(() => loadPrevious(userId, date)).catch(() => undefined);
-    const changes = previousReport === undefined
-      ? ['Previous report comparison is temporarily unavailable.'] : compareReports(snapshot, previousReport);
-    const report = assembleReport(stocks, reviews, changes);
+    const report = assembleReport(stocks, reviews);
     const warnings = reviews.filter(review => review.status !== 'VALIDATED')
       .map(review => `${review.company_id}: ${review.status}`);
     for (const stock of stocks) {
       for (const warning of stock.quality_gate?.warnings || []) warnings.push(`${stock.stock}: ${warning}`);
     }
-    const reportHtml = renderReportHtml(stocks, reviews, date, changes);
+    const reportHtml = renderReportHtml(stocks, reviews, date);
     const apiAttempts = { indianApi: dataBudget.used, llm: llmBudget.used };
     if (dryRun) {
-      return { stored: false, date, status: analysis.status, llmCalls: analysis.calls, warnings, reportJson, reportHtml, attempts, apiAttempts, changes,
+      return { stored: false, date, status: analysis.status, llmCalls: analysis.calls, warnings, reportJson, reportHtml, attempts, apiAttempts,
         analysisCached: analysis.cached, evidenceResumed: resumed, delivery: { status: 'DRY_RUN' } };
     }
     const stored = await save({ reportId, userId, analysisId, runDate: date, reportText: report, reportHtml, reportSubject, reviews,
@@ -155,7 +150,7 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
       delivery: { status: shouldEmail ? 'PENDING' : 'DISABLED' },
       validation: { status: partial ? 'PARTIAL' : warnings.length ? 'WARN' : 'PASS',
         completed: true, reviewerApproved: !partial, warnings },
-      tickers: companies.map(company => company.stock), comparisonSnapshot: snapshot, changes });
+      tickers: companies.map(company => company.stock) });
     if (!stored.ok) throw Object.assign(new Error('MongoDB report write failed; email was not attempted'), { code: 'REPORT_STORAGE_FAILED' });
     const result = await finish(stored.report, { analysisCached: analysis.cached, evidenceResumed: resumed });
     console.log(`${analysis.status} report stored for ${date}; LLM attempts: ${llmBudget.used}, IndianAPI attempts: ${dataBudget.used}.`);
