@@ -17,14 +17,15 @@ function createResendTransport(env = process.env, { http = axios } = {}) {
     if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9/_-]{1,256}$/.test(idempotencyKey)) {
       throw configError('A valid idempotency key is required');
     }
-    const { data } = await http.post('https://api.resend.com/emails', {
+    const { data, providerStatus } = await http.post('https://api.resend.com/emails', {
       from, to: [recipient], subject, html, text,
     }, {
       headers: { Authorization: `Bearer ${apiKey}`, 'Idempotency-Key': idempotencyKey },
       timeout: 40000, maxRedirects: 0, maxContentLength: 100000,
-    }).catch(() => ({ data: null })); // A failed request cannot confirm acceptance.
+    }).catch(error => ({ data: null, providerStatus: error?.response?.status }));
     if (data?.error || typeof data?.id !== 'string' || !data.id.trim()) {
-      throw Object.assign(new Error('Resend did not confirm email acceptance; reconcile before resending'), { code: 'EMAIL_UNCONFIRMED' });
+      throw Object.assign(new Error('Resend did not confirm email acceptance; reconcile before resending'),
+        { code: 'EMAIL_UNCONFIRMED', providerStatus });
     }
     return data.id;
   };

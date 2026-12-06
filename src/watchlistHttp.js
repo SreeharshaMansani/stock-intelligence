@@ -119,6 +119,10 @@ function createWatchlistHandler({ env = process.env } = {}) {
     } catch (error) {
       const status = Object.hasOwn(ERROR_STATUS, error.code) ? ERROR_STATUS[error.code] : null;
       if (status) return send(status, { error: error.code, message: error.message });
+      if (path === API + '/code') {
+        console.warn('[Watchlist] Code request failed', { databaseCode: Number.isInteger(error.code) ? error.code : undefined,
+          duplicateFields: error.code === 11000 ? Object.keys(error.keyPattern || {}) : undefined });
+      }
       return send(503, { error: 'WATCHLIST_UNAVAILABLE', message: 'The watchlist service is unavailable. Try again.' });
     }
   };

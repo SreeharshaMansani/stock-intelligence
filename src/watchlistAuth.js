@@ -34,12 +34,20 @@ function createWatchlistAuth({ sendCode, now = Date.now } = {}) {
     const { auth } = await collections();
     const time = now();
     const emailKey = 'rate:email:' + hash(email);
-    try {
-      await auth.updateOne({ _id: emailKey, expires_at: { $lte: new Date(time) } },
-        { $set: { expires_at: new Date(time + MINUTE) } }, { upsert: true });
-    } catch (error) {
-      if (error.code === 11000) throw authError('CODE_RATE_LIMIT', 'Wait a minute before requesting another code.');
-      throw error;
+    const cooldown = { expires_at: new Date(time + MINUTE) };
+    // Upsert by ID alone. An active record must match the upsert instead of causing a duplicate insert.
+    for (let attempt = 0; ; attempt++) {
+      const previous = await auth.findOneAndUpdate({ _id: emailKey }, { $setOnInsert: cooldown },
+        { upsert: true, returnDocument: 'before' });
+      if (!previous) break;
+      if (previous.expires_at instanceof Date && previous.expires_at.getTime() > time) {
+        throw authError('CODE_RATE_LIMIT', 'Wait a minute before requesting another code.');
+      }
+      const expires_at = Object.hasOwn(previous, 'expires_at')
+        ? { $eq: previous.expires_at } : { $exists: false };
+      const updated = await auth.updateOne({ _id: emailKey, expires_at }, { $set: cooldown });
+      if (updated.matchedCount) break;
+      if (attempt === 2) throw authError('CODE_UNAVAILABLE', 'The code could not be requested. Try again.');
     }
 
     const hour = 60 * MINUTE;
@@ -56,7 +64,11 @@ function createWatchlistAuth({ sendCode, now = Date.now } = {}) {
       remaining: 5, expires_at: new Date(time + CODE_LIFETIME) });
     try {
       await sendCode(email, code, challengeId.slice(5));
-    } catch {
+    } catch (error) {
+      console.warn('[Watchlist] Code delivery failed', {
+        reason: error?.code === 'EMAIL_CONFIG_ERROR' ? 'sender configuration' : 'provider acceptance unconfirmed',
+        providerStatus: Number.isInteger(error?.providerStatus) ? error.providerStatus : undefined,
+      });
       await auth.deleteOne({ _id: challengeId });
       throw authError('CODE_UNAVAILABLE', 'The code could not be sent. Try again in a minute.');
     }
