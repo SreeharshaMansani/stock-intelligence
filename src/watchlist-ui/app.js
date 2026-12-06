@@ -4,13 +4,9 @@ const get = id => document.getElementById(id);
 const message = get('message');
 const signIn = get('sign-in');
 const watchlist = get('watchlist');
-const emailForm = get('email-form');
-const codeForm = get('code-form');
-const emailField = get('email');
-const codeField = get('code');
 const tickerField = get('ticker');
 const toggleButton = get('toggle-reports');
-let challenge, requestedEmail, active, working = false;
+let active, working = false;
 
 function announce(text, error = false) {
   message.textContent = text;
@@ -35,10 +31,7 @@ async function api(path = '', body) {
 function showSignIn() {
   watchlist.hidden = true;
   signIn.hidden = false;
-  emailForm.hidden = false;
-  codeForm.hidden = true;
-  codeForm.reset();
-  challenge = null;
+
 }
 
 function render(user) {
@@ -83,7 +76,6 @@ async function perform(button, operation) {
   } catch (error) {
     if (error.status === 401) {
       showSignIn();
-      emailField.focus();
     }
     announce(error.message, true);
   } finally {
@@ -92,41 +84,6 @@ async function perform(button, operation) {
   }
 }
 
-async function requestCode(email) {
-  const result = await api('/code', { email });
-  challenge = result.challenge;
-  requestedEmail = email;
-  emailForm.hidden = true;
-  codeForm.hidden = false;
-  get('code-help').textContent = 'Sent to ' + requestedEmail + '. The code expires in 10 minutes.';
-  codeField.value = '';
-  codeField.focus();
-  announce('Check your inbox for the code.');
-}
-
-emailForm.addEventListener('submit', event => {
-  event.preventDefault();
-  perform(event.submitter, () => requestCode(emailField.value));
-});
-get('resend').addEventListener('click', event => perform(event.currentTarget, () => requestCode(requestedEmail)));
-get('change-email').addEventListener('click', () => {
-  if (working) return;
-  showSignIn();
-  announce('');
-  emailField.focus();
-});
-codeForm.addEventListener('submit', event => {
-  event.preventDefault();
-  perform(event.submitter, async () => {
-    if (challenge) {
-      await api('/verify', { challenge, code: codeField.value });
-      challenge = null; // Verification succeeded; a failed watchlist load can retry the session.
-    }
-    render(await api());
-    announce('Email verified.');
-    tickerField.focus();
-  });
-});
 get('ticker-form').addEventListener('submit', event => {
   event.preventDefault();
   if (working) return;
@@ -151,7 +108,6 @@ get('sign-out').addEventListener('click', event => perform(event.currentTarget, 
   await api('/logout', {});
   showSignIn();
   announce('Signed out.');
-  emailField.focus();
 }));
 
 api().then(user => { render(user); announce(''); }).catch(error => {

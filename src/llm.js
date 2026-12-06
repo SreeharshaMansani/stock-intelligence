@@ -39,9 +39,9 @@ function prepareLLM({ env, signal, generate, review }) {
     models[role] = { base, model, maxTokens }; // Keep secrets and transport tuning out of checkpoint IDs.
     quotas.push({ host: endpoint?.origin ?? base, key: key || '' });
     quotaIdentities[role] = stableHash(quotas.at(-1));
+    inputLimits[role] = maxInputChars;
     if (client === generateReport) {
       validateConfiguration(config);
-      inputLimits[role] = maxInputChars;
       send[role] = prompt => sendPrompt(prompt, config, axios, signal);
     } else {
       send[role] = (prompt, options) => client(prompt, { ...options, env, signal });

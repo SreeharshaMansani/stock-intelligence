@@ -58,7 +58,7 @@ async function updateDelivery(reportId, delivery, { userId, db } = {}) {
   if (!['SENT', 'UNKNOWN'].includes(delivery.status)) throw new Error('Invalid delivery transition');
   const result = await (await reports(db)).updateOne({ _id: reportId, user_id: userId, 'delivery.status': 'SENDING' },
     { $set: { delivery: { ...delivery, idempotency_key: reportId, updated_at: new Date() } } });
-  if (result.matchedCount !== 1) throw new Error('Delivery outcome could not be recorded; reconcile before resending');
+  if (result.matchedCount !== 1) throw new Error('Delivery outcome could not be recorded; reconcile before another send');
 }
 
 module.exports = { loadDailyReport, saveDailyDataToMongo, claimDelivery, updateDelivery };

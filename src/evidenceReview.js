@@ -32,7 +32,7 @@ function evidenceFor(stocks) {
     return {
       company_id: id, company_name: s.full_name || id, instrument_type: s.instrument_type || 'UNKNOWN',
       market: {
-        ...Object.fromEntries(Object.entries(t).filter(([k, v]) => k !== 'bars' && (v == null || ['string', 'number'].includes(typeof v)))),
+        ...Object.fromEntries(Object.entries(t).filter(([, v]) => v == null || ['string', 'number'].includes(typeof v))),
         price_direction: describeTrading(t),
         financial_health_status: s.insights?.financial_health?.status || 'NOT_ASSESSED',
       },

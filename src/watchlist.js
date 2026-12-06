@@ -23,8 +23,15 @@ function normalizeEmail(value) {
 }
 
 function normalizeTicker(value) {
-  const ticker = text(value).toUpperCase().replace(/\.NSE$/, '.NS');
+  const ticker = text(value).toUpperCase().replace(/\.NSE$/, '.NS').replace(/\.BSE$/, '.BO');
   return ticker.length <= 40 && /^[A-Z0-9][A-Z0-9.&^=_-]*$/.test(ticker) ? ticker : null;
+}
+
+function canonicalStocks(rows) {
+  // An older client could save both aliases for one BSE holding. Keep the
+  // canonical row when both exist, and preserve all metadata on other rows.
+  const canonical = new Set(rows.map(row => text(row?.ticker).toUpperCase()).filter(ticker => ticker.endsWith('.BO')));
+  return rows.filter(row => !/\.BSE$/i.test(text(row?.ticker)) || !canonical.has(normalizeTicker(row.ticker)));
 }
 
 function normalizeCompanies(rows) {
@@ -46,7 +53,7 @@ function userFromRow(row) {
   if (!email || typeof row.active !== 'boolean' || !Array.isArray(row.stocks)) {
     throw new Error('[Watchlist] Invalid user record in MongoDB user_watchlists.');
   }
-  return { userId: encodeUserId(row._id), email, active: row.active, companies: normalizeCompanies(row.stocks) };
+  return { userId: encodeUserId(row._id), email, active: row.active, companies: normalizeCompanies(canonicalStocks(row.stocks)) };
 }
 
 async function loadUserWatchlist(userId, { getDb = getConfigDb } = {}) {
@@ -103,8 +110,7 @@ async function editWatchlist(userId, action, value, companyName, { env = process
     return userFromRow(row);
   }
   if (action !== 'add' && action !== 'remove') throw watchlistError('INVALID_ACTION', 'Invalid watchlist action.');
-  const normalized = normalizeTicker(value);
-  const ticker = action === 'add' ? normalized?.replace(/\.BSE$/, '.BO') : normalized;
+  const ticker = normalizeTicker(value);
   if (!ticker || (action === 'add' && !/\.(NS|BO)$/.test(ticker))) {
     throw watchlistError('INVALID_TICKER', 'Enter an NSE ticker like RELIANCE.NS or a BSE scrip code like 500325.BO.');
   }
@@ -120,10 +126,11 @@ async function editWatchlist(userId, action, value, companyName, { env = process
     const row = await collection.findOne({ _id });
     const user = userFromRow(row);
     if (!user) return null;
+    const current = canonicalStocks(row.stocks);
     const index = user.companies.findIndex(company => company.stock === ticker);
     if (action === 'remove' && index < 0) return user;
     if (action === 'add' && index >= 0 && (!simple || simple === user.companies[index].simple)) return user;
-    if (action === 'add' && index < 0 && row.stocks.length >= MAX_STOCKS) {
+    if (action === 'add' && index < 0 && current.length >= MAX_STOCKS) {
       throw watchlistError('WATCHLIST_FULL', `A watchlist can contain up to ${MAX_STOCKS} stocks.`);
     }
     if (action === 'add' && index < 0 && !verified) {
@@ -134,9 +141,9 @@ async function editWatchlist(userId, action, value, companyName, { env = process
       verified = true;
     }
     let stocks;
-    if (action === 'remove') stocks = row.stocks.filter((_, i) => i !== index);
-    else if (index >= 0) stocks = row.stocks.map((stock, i) => i === index ? { ...stock, simple } : stock);
-    else stocks = [...row.stocks, simple ? { ticker, simple } : { ticker }];
+    if (action === 'remove') stocks = current.filter((_, i) => i !== index);
+    else if (index >= 0) stocks = current.map((stock, i) => i === index ? { ...stock, simple } : stock);
+    else stocks = [...current, simple ? { ticker, simple } : { ticker }];
     const saved = await collection.findOneAndUpdate({ _id, stocks: row.stocks }, { $set: { stocks } },
       { returnDocument: 'after' });
     if (saved) return userFromRow(saved);

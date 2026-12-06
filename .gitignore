@@ -46,7 +46,8 @@ test.txt
 /public/
 /reports/
 /scratch/
-/teplate/
 /template/
 /templates/
-/tests/
+/.signup-production-fix/
+
+client_secret*.json

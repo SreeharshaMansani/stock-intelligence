@@ -14,38 +14,19 @@
   </header>
   <main class="frame">
     <h1>Your watchlist</h1>
-    <p class="intro">Choose the stocks you want covered in your email reports.</p>
+    <p class="intro">Choose the stocks you want covered in your daily reports.</p>
     <p id="message" class="message" role="status" aria-live="polite">Checking your session…</p>
 
     <section id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
-      <h2 id="sign-in-title">Sign in by email</h2>
-      <p>We’ll send a six-digit code to the address where you want to receive reports.</p>
-      <form id="email-form">
-        <label for="email">Email address</label>
-        <div class="field-action">
-          <input id="email" name="email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
-          <button type="submit">Send code</button>
-        </div>
-      </form>
-      <form id="code-form" hidden>
-        <label for="code">Six-digit code</label>
-        <p id="code-help" class="hint"></p>
-        <div class="field-action">
-          <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-            autocomplete="one-time-code" aria-describedby="code-help" required>
-          <button type="submit">Verify email</button>
-        </div>
-        <div class="form-links">
-          <button class="text-button" id="resend" type="button">Send a new code</button>
-          <button class="text-button" id="change-email" type="button">Use a different email</button>
-        </div>
-      </form>
+      <h2 id="sign-in-title">Sign in</h2>
+      <!-- Google sign-in -->
+      <p class="hint">Use your @gmail.com account to manage your watchlist.</p>
     </section>
 
     <section id="watchlist" aria-labelledby="list-title" hidden>
       <div class="account panel">
         <div>
-          <h2>Report emails <span id="report-state" class="badge"></span></h2>
+          <h2>Daily reports <span id="report-state" class="badge"></span></h2>
           <p id="account-email"></p>
         </div>
         <div class="account-actions">

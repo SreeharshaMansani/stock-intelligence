@@ -19,11 +19,14 @@ h2 { font-size: 1.19rem; line-height: 1.3; letter-spacing: -.02em; }
 .intro { margin-top: .8rem; color: #465b52; }
 .message { min-height: 1.5rem; margin: .8rem 0; color: #185b43; overflow-wrap: anywhere; }
 .message.error { color: #97391e; }
+.google-sign-in { margin-top: .85rem; }
+.google-sign-in a { display: inline-flex; border-radius: .3rem; }
+.google-sign-in a:focus-visible { outline: 2px solid #257a60; outline-offset: 3px; }
 .panel { padding: clamp(1rem, 4vw, 1.65rem); border: 1px solid #d2ded5; border-radius: .9rem; background: #fff; }
 .panel > p:not(.empty), .account p { margin-top: .4rem; color: #465b52; overflow-wrap: anywhere; }
 form { margin-top: 1.15rem; }
 label { display: block; font-weight: 650; margin-bottom: .35rem; }
-.field-action, .account-actions, .form-links { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.field-action, .account-actions { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
 .field-action input { flex: 1 1 12rem; width: 100%; min-width: 0; }
 #ticker { width: 100%; }
 .company-label { margin-top: .9rem; }
@@ -39,7 +42,6 @@ button:disabled { opacity: .68; cursor: wait; }
 .secondary { border-color: #82988b; }
 .secondary:hover, .text-button:hover { color: #12372e; background: #eaf3ed; }
 .text-button { padding-inline: .55rem; text-decoration: underline; text-underline-offset: .22em; }
-.form-links { margin-top: .4rem; margin-left: -.55rem; gap: .25rem; }
 .hint { color: #465b52; font-size: .875rem; margin-block: .35rem; overflow-wrap: anywhere; }
 .account, .list-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
 .account { margin-bottom: .9rem; }

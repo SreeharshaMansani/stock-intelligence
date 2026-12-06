@@ -3,7 +3,7 @@
 async function deliverStoredReport(stored, { reportId, userId, lookupRecipient, claimEmail, recordDelivery, getSender, checkDeadline }) {
   const unconfirmed = message => Object.assign(new Error(message), { code: 'DELIVERY_UNCONFIRMED', reportId });
   const storageFailed = message => Object.assign(new Error(message), { code: 'REPORT_STORAGE_FAILED', reportId });
-  const reconcile = 'Email delivery is unconfirmed; reconcile before resending.';
+  const reconcile = 'Email delivery is unconfirmed; reconcile before another send.';
   if (stored.delivery?.status === 'SENT') return stored.delivery;
   if (['SENDING', 'UNKNOWN'].includes(stored.delivery?.status)) throw unconfirmed(reconcile);
 
@@ -22,7 +22,7 @@ async function deliverStoredReport(stored, { reportId, userId, lookupRecipient, 
         text: stored.report, idempotencyKey: reportId });
       delivery = { status: 'SENT', messageId };
     } catch {
-      delivery = { status: 'UNKNOWN', error: 'Provider acceptance was not confirmed; reconcile before resending.' };
+      delivery = { status: 'UNKNOWN', error: 'Provider acceptance was not confirmed; reconcile before another send.' };
     }
     try { await recordDelivery(reportId, delivery, { userId }); }
     catch { throw storageFailed('The email outcome could not be confirmed in MongoDB. Resume to recheck the saved delivery state.'); }

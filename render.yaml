@@ -3,7 +3,7 @@ services:
     name: stock-intelligence
     runtime: node
     plan: free
-    buildCommand: npm ci --ignore-scripts && node scripts/check-syntax.js
+    buildCommand: npm ci --ignore-scripts && npm run check
     startCommand: npm run check-config && npm start
     healthCheckPath: /healthz
     autoDeployTrigger: checksPass
@@ -22,11 +22,13 @@ services:
         sync: false
       - key: REVIEW_LLM_MODEL
         value: openai/gpt-oss-120b
-      - key: RESEND_API_KEY
+      - key: GOOGLE_CLIENT_ID
         sync: false
-      - key: RESEND_FROM_EMAIL
+      - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: CRON_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
         sync: false
       - key: TIMEZONE
         value: Asia/Kolkata

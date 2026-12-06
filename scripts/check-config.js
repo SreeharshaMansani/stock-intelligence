@@ -1,10 +1,9 @@
 'use strict';
 const { MongoClient } = require('mongodb');
 const { prepareLLM, generateReport } = require('../src/llm');
-const { createResendTransport } = require('../src/email');
-const { normalizeEmail } = require('../src/watchlist');
 const { positiveInteger } = require('../src/requestBudget');
 const { indianApiBaseUrl } = require('../src/indianApi');
+const { googleWatchlistConfig } = require('../src/watchlistGoogle');
 
 // Validate configuration locally. Never connect, send email, or print secret values.
 function checkConfiguration(env) {
@@ -18,12 +17,8 @@ function checkConfiguration(env) {
   if (!indianApiBaseUrl(env.INDIAN_API_BASE_URL)) errors.push('INDIAN_API_BASE_URL must be an approved IndianAPI host.');
   check('Set valid LLM_* and optional REVIEW_LLM_* settings, including HTTPS URLs and output/input limits.', () =>
     prepareLLM({ env, generate: generateReport, review: generateReport }));
-  check('Set RESEND_API_KEY and RESEND_FROM_EMAIL for report and sign-in email.', () => createResendTransport(env));
-  if (env.RESEND_FROM_EMAIL) {
-    const from = env.RESEND_FROM_EMAIL.trim();
-    const address = /^[^<>\r\n]+<([^<>]+)>$/.exec(from)?.[1] || from;
-    if (/[\r\n]/.test(from) || !normalizeEmail(address)) errors.push('RESEND_FROM_EMAIL must be an email or Name <email>.');
-  }
+  check('Set all three Google sign-in settings with a valid web client ID and callback URL.', () =>
+    { if (!googleWatchlistConfig(env)) throw new Error('Missing Google settings'); });
   if ((env.NODE_ENV === 'production' || env.CRON_SECRET) && !/^[A-Za-z0-9_-]{32,256}$/.test(env.CRON_SECRET || '')) {
     errors.push('CRON_SECRET must contain 32–256 URL-safe characters and match the Worker secret.');
   }

@@ -3,12 +3,13 @@ require('dotenv').config();
 const { randomUUID } = require('node:crypto');
 const { loadActiveRecipient } = require('./src/watchlist');
 const { processStock, unavailableStock } = require('./src/stock');
+const { createIndianBudget } = require('./src/indianApi');
 const { generateReport, prepareLLM } = require('./src/llm');
 const { assembleReport } = require('./src/evidenceReview');
 const { prepareStocks } = require('./src/reportInsights');
 const { generateReviewedReport, LLM_ATTEMPT_LIMIT } = require('./src/reviewLoop');
 const { deliverStoredReport } = require('./src/reportDelivery');
-const { createResendTransport } = require('./src/email');
+const { createGmailTransport } = require('./src/email');
 const { renderReportHtml } = require('./src/reportHtml');
 const { loadDailyReport, saveDailyDataToMongo, claimDelivery, updateDelivery } = require('./src/mongo');
 const { createMemoryStateStore, createMongoStateStore, stableHash } = require('./src/runtimeState');
@@ -31,7 +32,7 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
   const userKey = stableHash(userId);
   const date = reportDate || new Date(now()).toLocaleDateString('en-CA', { timeZone: env.TIMEZONE || 'Asia/Kolkata' });
   const reportId = stableHash({ userId, date, testRunId });
-  const shouldEmail = emailEnabled && !dryRun;
+  const shouldEmail = emailEnabled && !dryRun && Boolean(sendEmail || testRunId || env.GMAIL_REFRESH_TOKEN);
   deadline = Math.min(deadline, now() + RUN_WINDOW);
   const remaining = deadline - now();
   if (signal?.aborted || remaining <= 0) throw deferred();
@@ -39,7 +40,7 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
   const runSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const checkDeadline = () => { if (runSignal.aborted || now() >= deadline) throw deferred(); };
   const getSender = () => {
-    if (sendEmail === undefined) sendEmail = createResendTransport(env);
+    if (sendEmail === undefined) sendEmail = createGmailTransport(env);
     if (typeof sendEmail !== 'function') {
       throw Object.assign(new Error('Email provider adapter is not configured'), { code: 'EMAIL_CONFIG_ERROR' });
     }
@@ -58,7 +59,7 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
         checkDeadline,
       }) : stored.delivery;
       const skipped = delivery?.status === 'SKIPPED' ? 'INACTIVE_OR_EMPTY' : null;
-      return { stored: true, date, reportId, status: stored.report_status, llmCalls: stored.llm_calls,
+      return { stored: true, storageOnly: !shouldEmail, date, reportId, status: stored.report_status, llmCalls: stored.llm_calls,
         reportHtml: stored.report_html, reportJson: stored.report_json, warnings: stored.validation.warnings,
         delivery, attempts: stored.review_history, apiAttempts: stored.api_attempts, ...(skipped ? { skipped } : {}), ...details };
     };
@@ -74,13 +75,10 @@ async function run(user, { dryRun = false, processCompany = processStock, callLL
     });
     const context = { userId, date, models, ...(testRunId ? { testRunId } : {}) };
     let reportSubject = `${testRunId ? '[LOCAL TEST] ' : ''}Stock Intelligence — ${date}`;
-    const runKey = `run:v5:${stableHash({ companies, context })}`;
+    const runKey = `run:v6:${stableHash({ companies, context })}`;
     const dataLimit = positiveInteger(env.INDIAN_API_MAX_ATTEMPTS, 4 * companies.length + 2);
-    const dataInterval = interval(env.INDIAN_API_MIN_INTERVAL_MS, 1000);
     const llmInterval = interval(env.LLM_MIN_INTERVAL_MS, 2000);
-    const dataBudget = createRequestBudget({ limit: dataLimit, minIntervalMs: dataInterval, deadline, signal: runSignal, now,
-      cooldown: { store: state, identity: { service: 'IndianAPI',
-        host: env.INDIAN_API_BASE_URL || 'https://stock.indianapi.in', credential: stableHash(env.INDIAN_API_KEY || '') } } });
+    const dataBudget = createIndianBudget({ env, store: state, limit: dataLimit, deadline, signal: runSignal, now });
     // Both LLM stages are needed for approval, so defer the workflow if either backend is cooling down.
     const llmBudget = createRequestBudget({ limit: LLM_ATTEMPT_LIMIT, minIntervalMs: llmInterval,
       maxWaitMs: positiveInteger(env.LLM_MAX_WAIT_MS, 60000, 120000), deadline, signal: runSignal, now,

@@ -6,7 +6,7 @@ const RUN_WINDOW = 20 * 60000;
 const TERMINAL = new Set(['COMPLETE', 'COMPLETE_WITH_ERRORS', 'ATTEMPT_LIMIT']);
 const RETRYABLE = new Set(['AI_PENDING', 'DATA_PENDING', 'RUN_DEFERRED', 'RUN_BUSY',
   'STATE_UNAVAILABLE', 'WATCHLIST_READ_FAILED', 'REPORT_STORAGE_FAILED']);
-const KNOWN_ERRORS = new Set([...RETRYABLE, 'EMAIL_CONFIG_ERROR', 'DELIVERY_UNCONFIRMED']);
+const KNOWN_ERRORS = new Set([...RETRYABLE, 'EMAIL_CONFIG_ERROR', 'DELIVERY_UNCONFIRMED', 'INPUT_LIMIT']);
 
 function createTriggerRunner({ store, listUsers, execute, signal, now = Date.now, timezone = 'Asia/Kolkata', maxRunsPerDay = 3,
   logError = () => console.error('[Trigger] Could not persist execution outcome; inspect durable state') }) {
@@ -59,14 +59,16 @@ function createTriggerRunner({ store, listUsers, execute, signal, now = Date.now
         if (result.skipped) {
           Object.assign(user, { status: 'SKIPPED', error: result.skipped, retryAt: null });
         } else {
-          if (!result.stored || result.delivery?.status !== 'SENT') {
+          const storageOnly = result.storageOnly && result.delivery?.status === 'DISABLED';
+          if (!result.stored || (!storageOnly && result.delivery?.status !== 'SENT')) {
             throw Object.assign(new Error('Delivery incomplete'), { code: 'DELIVERY_UNCONFIRMED', reportId: result.reportId });
           }
           Object.assign(user, { status: 'COMPLETE', reportId: result.reportId, reportStatus: result.status,
-            messageId: result.delivery.messageId, error: null, retryAt: null });
+            deliveryStatus: result.delivery.status, messageId: result.delivery.messageId, error: null, retryAt: null });
         }
       } catch (error) {
-        const code = KNOWN_ERRORS.has(error.code) ? error.code : 'RUN_FAILED';
+        const code = error.code === 'AI_PENDING' && error.reason === 'INPUT_LIMIT' ? 'INPUT_LIMIT'
+          : KNOWN_ERRORS.has(error.code) ? error.code : 'RUN_FAILED';
         const retry = RETRYABLE.has(code);
         Object.assign(user, { status: retry ? 'PENDING' : 'FAILED', error: code,
           retryAt: retry ? error.retryAt || (code === 'RUN_DEFERRED' ? now() : now() + 60000) : null,
